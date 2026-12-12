@@ -147,6 +147,7 @@ h3+p{margin:0 0 6px 30px;color:var(--sl);font-size:12.5px}
   <h3>Vlastníci</h3>
   <p>Každý vlastník ze zdrojové dávky musí dostat funkční místo v ÚRÚ.
   Toto přiřazení je převodník — uložte si ho a u další dávky načtěte.</p>
+  <div class="varovani" id="bezJmen" style="margin-left:30px" hidden></div>
   <div class="obal-t"><table class="t" id="tabVlastnici"></table></div>
   <datalist id="fmSeznam"></datalist>
   <div class="rada" style="margin-top:14px">
@@ -718,6 +719,18 @@ function kresliRozhodnuti() {
     }
     return out + (utvar !== null ? "</optgroup>" : "");
   };
+  // Bez snapshotu z OrgAdminu nejsou v číselníku jména — zabudovaný seznam je
+  // kvůli veřejnému repozitáři nese záměrně ne. Pak nejde ani hledat podle
+  // příjmení, ani spárovat vlastníky, a člověk nemá jak to tušit.
+  const sJmeny = S.fm.filter(f => f.osoba).length;
+  el("bezJmen").hidden = !!sJmeny || !S.fm.length;
+  if (!sJmeny && S.fm.length)
+    el("bezJmen").innerHTML = "Zabudovaný číselník funkčních míst neobsahuje "
+      + "jména zaměstnanců, protože stránka je veřejně dostupná. Proto v nabídce "
+      + "vidíte jen kódy a útvary a hledat podle příjmení nejde. "
+      + "<strong>Nahrajte v kroku 1 snapshot z OrgAdminu</strong> — jména se "
+      + "doplní jen ve vašem prohlížeči, vlastníci se spárují sami a hledání "
+      + "podle příjmení začne fungovat.";
   el("tabVlastnici").innerHTML =
     "<tr><th>Vlastník ve zdrojové dávce</th><th>Objektů</th>"
     + "<th>Jak se našel</th><th>Funkční místo v ÚRÚ</th></tr>"
@@ -750,7 +763,7 @@ function kresliRozhodnuti() {
       `[data-popis="${CSS.escape(vst.dataset.v)}"]`);
     vst.classList.toggle("spatne", !!vst.value.trim() && !f);
     if (d) d.textContent = f
-      ? [f.nazev, f.osoba, f.utvar].filter(Boolean).join(" · ")
+      ? oznaceniFM(f).replace(f.kod + " — ", "")
       : (vst.value.trim() ? "takové funkční místo v číselníku není" : "");
   };
   el("tabVlastnici").querySelectorAll(".vlastnikFM").forEach(vst => {
