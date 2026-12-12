@@ -172,6 +172,24 @@ h3+p{margin:0 0 6px 30px;color:var(--sl);font-size:12.5px}
   <div class="stav" id="s5"></div>
   <div id="nalezy" style="margin-left:30px;margin-top:10px"></div>
 </section>
+
+<!-- 6 -->
+<section class="krok" id="k6">
+  <h2><span class="cis">6</span> Kontrola proti referenci</h2>
+  <p class="n">Porovná dvě sady hotových souborů — referenční, kterou už ověřila
+  ICZ, a novou. Hlásí jen to, co se oproti referenci změnilo. Slouží k ověření,
+  že úprava aplikace nerozbila to, co už jednou prošlo. Čas exportu
+  (<code>provedlKdy</code>) se liší vždy, proto se nehlásí.</p>
+  <div class="rada">
+    <button class="tl" id="tlRef">Referenční soubory…</button>
+    <input type="file" id="vRef" multiple>
+    <button class="tl" id="tlNov">Nové soubory…</button>
+    <input type="file" id="vNov" multiple>
+    <button class="tl hlavni" id="tlPorovnej">Porovnat</button>
+  </div>
+  <div class="stav" id="s6"></div>
+  <div id="rozdily" style="margin-left:30px;margin-top:10px"></div>
+</section>
 </div>
 
 <script>
@@ -1020,6 +1038,128 @@ async function zkontrolujVystup(dir) {
       + [...new Set(nalezy)].slice(0, 60).map(x => `<li>${esc(x)}</li>`).join("") + "</ul>";
   }
 }
+
+/* ============================================== kontrola proti referenci */
+/* Strukturální odraz souboru: všechno, na co se ICZ ptala, bez obsahu
+   dokumentů. provedlKdy se vynechává — ten se při každém exportu mění. */
+function odrazSouboru(doc) {
+  const o = { komponent: 0, odkazu: 0, spisy: [], dokumenty: [] };
+  o.komponent = doc.getElementsByTagNameNS(NS, "SouborZalozeni").length;
+  o.odkazu = doc.getElementsByTagNameNS(NS, "dmFileLink").length;
+
+  for (const s of doc.getElementsByTagNameNS(NS, "SpisPostoupeni")) {
+    const p = s.getElementsByTagNameNS(NS, "ProfilSpisu")[0];
+    o.spisy.push({
+      znacka: txt(p, "SpisovaZnacka"), znak: txt(p, "SpisovyZnak"),
+      plan: txt(p, "SpisovyPlan"), vlastnik: txt(p, "VlastniKdo"),
+      poradi: [...s.getElementsByTagNameNS(NS, "PoradiVeSpisu")]
+        .map(x => x.textContent.trim()).join(","),
+      vlozene: [...s.getElementsByTagNameNS(NS, "DokumentIdVlozeny")]
+        .map(x => (x.textContent || "").trim()).join(","),
+    });
+  }
+
+  for (const d of doc.getElementsByTagNameNS(NS, "DokumentPostoupeni")) {
+    const p = d.getElementsByTagNameNS(NS, "ProfilDokumentu")[0];
+    if (!p) continue;
+    // odkazy vlastního seznamu dokumentu × odkazy uvnitř zásilek
+    const vZasilce = new Set();
+    for (const z of d.getElementsByTagNameNS(NS, "ZasilkaInfo"))
+      for (const l of z.getElementsByTagNameNS(NS, "dmFileLink")) vZasilce.add(l);
+    const mt = { main: 0, enclosure: 0, dorucenka: 0, jine: 0 }, mtZas = [];
+    for (const l of d.getElementsByTagNameNS(NS, "dmFileLink")) {
+      const t = l.getAttribute("dmFileMetaType") || "jine";
+      if (vZasilce.has(l)) mtZas.push(t);
+      else mt[t in mt ? t : "jine"]++;
+    }
+    const zas = [...d.getElementsByTagNameNS(NS, "ZasilkaInfo")].map(z =>
+      [txt(z, "ZpusobManipulaceId"), txt(z, "DatumDoruceni"),
+       txt(z, "DatumVypraveni")].join("|"));
+    o.dokumenty.push({
+      id: txt(p, "Identifikator", "HodnotaID") ||
+          [...d.getElementsByTagNameNS(NS, "HodnotaID")].map(x =>
+            x.textContent.trim())[0] || "?",
+      denik: txt(p, "PodaciDenik"), poradi: txt(p, "PodaciDenikPoradi"),
+      rok: txt(p, "PodaciDenikRok"), stav: txt(p, "StavDokumentu"),
+      vznik: txt(p, "DatumCasVytvoreni"),
+      vyrizeni: [...d.getElementsByTagNameNS(NS, "DatumCasVyrizeni")]
+        .map(x => x.textContent.trim()).join(","),
+      zpusobVyrizeni: txt(p, "ZpusobVyrizeni"),
+      znak: txt(p, "SpisovyZnak"), vlastnik: txt(p, "VlastniKdo"),
+      listu: txt(p, "PocetListu"), priloh: txt(p, "PocetPriloh"),
+      metatypy: `main ${mt.main} / encl ${mt.enclosure} / dor ${mt.dorucenka}`
+        + (mt.jine ? ` / bez ${mt.jine}` : ""),
+      metatypyZasilek: mtZas.sort().join(","),
+      zasilky: zas.sort().join(" ; "),
+    });
+  }
+  o.spisy.sort((a, b) => a.znacka.localeCompare(b.znacka));
+  o.dokumenty.sort((a, b) => a.id.localeCompare(b.id));
+  return o;
+}
+
+async function odrazSady(files) {
+  const m = new Map();
+  for (const f of files) {
+    const txtXml = await bezObsahu(f);
+    const doc = new DOMParser().parseFromString(txtXml, "application/xml");
+    if (doc.querySelector("parsererror")) { m.set(f.name, { chyba: "nečitelné XML" }); continue; }
+    m.set(f.name, odrazSouboru(doc));
+  }
+  return m;
+}
+
+/* Rekurzivní srovnání dvou odrazů; vrací seznam popisů rozdílů. */
+function srovnej(a, b, kde = "") {
+  const r = [];
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length)
+      r.push(`${kde}: počet ${a.length} → ${b.length}`);
+    for (let i = 0; i < Math.min(a.length, b.length); i++)
+      r.push(...srovnej(a[i], b[i], `${kde}[${i + 1}]`));
+  } else if (a && b && typeof a === "object" && typeof b === "object") {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)]))
+      r.push(...srovnej(a[k], b[k], kde ? `${kde} · ${k}` : k));
+  } else if (String(a ?? "") !== String(b ?? "")) {
+    r.push(`${kde}: „${a ?? ""}“ → „${b ?? ""}“`);
+  }
+  return r;
+}
+
+let REF = null, NOV = null;
+el("tlRef").onclick = () => el("vRef").click();
+el("tlNov").onclick = () => el("vNov").click();
+el("vRef").onchange = e => {
+  REF = [...e.target.files];
+  stav("s6", `reference: ${REF.length} souborů`);
+};
+el("vNov").onchange = e => {
+  NOV = [...e.target.files];
+  stav("s6", `nové: ${NOV.length} souborů`);
+};
+el("tlPorovnej").onclick = async () => {
+  if (!REF || !NOV) { stav("s6", "vyberte obě sady souborů", "chyba"); return; }
+  stav("s6", "porovnávám…");
+  el("rozdily").innerHTML = "";
+  const [ra, nb] = [await odrazSady(REF), await odrazSady(NOV)];
+  const rozdily = [];
+  for (const jmeno of new Set([...ra.keys(), ...nb.keys()])) {
+    if (!ra.has(jmeno)) { rozdily.push(`${jmeno}: v referenci není`); continue; }
+    if (!nb.has(jmeno)) { rozdily.push(`${jmeno}: v nové sadě chybí`); continue; }
+    for (const x of srovnej(ra.get(jmeno), nb.get(jmeno))) rozdily.push(`${jmeno} — ${x}`);
+  }
+  if (!rozdily.length) {
+    stav("s6", `shoda — ${ra.size} souborů bez jediného rozdílu`, "ok");
+    el("k6").classList.add("hotovo");
+  } else {
+    stav("s6", `${rozdily.length} rozdílů`, "chyba");
+    el("k6").classList.remove("hotovo");
+    el("rozdily").innerHTML = '<ul style="margin:0;padding-left:18px;font-size:13px">'
+      + rozdily.slice(0, 200).map(x => `<li>${esc(x)}</li>`).join("")
+      + (rozdily.length > 200 ? `<li>…a dalších ${rozdily.length - 200}</li>` : "")
+      + "</ul>";
+  }
+};
 
 /* ================================================================== start */
 if (!window.showDirectoryPicker) {
