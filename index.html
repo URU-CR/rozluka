@@ -53,6 +53,13 @@ h1{margin:0 0 4px;font-size:21px;font-weight:600;letter-spacing:-.01em}
 .stav{margin-left:30px;margin-top:10px;font-size:13px;color:var(--sl)}
 .stav.ok{color:var(--ok)}
 .stav.chyba{color:var(--ch)}
+.prepinac{display:flex;gap:0;margin:10px 0 16px;border:1px solid var(--ram);
+  border-radius:8px;overflow:hidden;width:max-content;font-size:13px}
+.prepinac a,.prepinac span{padding:7px 14px;text-decoration:none;color:var(--sl);
+  background:var(--pz);border-right:1px solid var(--ram)}
+.prepinac a:last-child,.prepinac span:last-child{border-right:0}
+.prepinac a:hover{color:var(--ak)}
+.prepinac .tady{background:var(--ak);color:#fff;font-weight:600}
 input[type=file]{display:none}
 </style>
 
@@ -62,7 +69,9 @@ input[type=file]{display:none}
 čeká eSpis&nbsp;G2: jeden soubor na spis, doplněná a opravená pole, zatřídění
 a vlastník podle vašeho rozhodnutí. Soubory se zpracují v prohlížeči a nikam
 se neodesílají.</p>
+<div class="prepinac"><span class="tady">Ginis — MD, MPO</span><a href="athena/">Athena — MMR</a></div>
 <div class="varovani" id="prohlizec" hidden></div>
+<div class="varovani" id="zdrojSpatne" hidden></div>
 
 <!-- 1 -->
 <section class="krok" id="k1">
@@ -386,6 +395,7 @@ el("vDavka").onchange = async e => {
   if (!xml.length) { stav("s2", "Ve složce nejsou žádné XML soubory.", "chyba"); return; }
   S.soubory = new Map(xml.map(f => [f.name, f]));
   S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+  let zAtheny = 0;
 
   for (let i = 0; i < xml.length; i++) {
     if (i % 20 === 0) {
@@ -398,6 +408,11 @@ el("vDavka").onchange = async e => {
     catch { continue; }
     if (doc.querySelector("parsererror")) continue;
     const k = doc.documentElement;
+    // Rozpoznání zdroje: Athena vyváží kořen ermsAsyn a do DoplnujiciData
+    // celou historii složky; Ginis ani jedno. Stačí to k tomu, aby špatná
+    // verze stránky dávku odmítla místo aby ji tiše zpracovala špatně.
+    if (k.localName === "ermsAsyn"
+      || doc.getElementsByTagName("SlozkaHistorie").length) zAtheny++;
     for (const p of vse(k, "ProfilSpisu")) {
       const id = txt(p, "Identifikator", "HodnotaID");
       if (id) S.spisy.set(id, { id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka") });
@@ -425,6 +440,19 @@ el("vDavka").onchange = async e => {
       });
     }
   }
+  if (zAtheny) {
+    el("zdrojSpatne").hidden = false;
+    el("zdrojSpatne").innerHTML = `Tahle dávka je z <strong>Atheny</strong> `
+      + `(${zAtheny} z ${xml.length} souborů). Tahle stránka je pro Ginis — `
+      + "vlastník a datum vyřízení jsou u Atheny jinde a vyrobila by se dávka "
+      + 'bez nich. Otevřete <a href="athena/">verzi pro Athenu</a>.';
+    stav("s2", "dávka z Atheny — použijte verzi pro Athenu", "chyba");
+    S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+    el("k3").hidden = true; el("k4").hidden = true;
+    el("k2").classList.remove("hotovo");
+    return;
+  }
+  el("zdrojSpatne").hidden = true;
   stav("s2", `${xml.length} souborů · ${S.spisy.size} spisů · `
     + `${S.dokumenty.size} dokumentů · ${S.komponenty.size} komponent`, "ok");
   el("k2").classList.add("hotovo");
