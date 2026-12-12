@@ -3,7 +3,18 @@
 Nástroj pro přípravu migrační dávky spisové rozluky do spisové služby
 eSpis G2 při vzniku Úřadu rozvoje území ČR k 1. 1. 2027.
 
-**Spustit: https://uru-cr.github.io/rozluka/**
+**Ginis (MD, MPO): https://uru-cr.github.io/rozluka/**
+**Athena (MMR): https://uru-cr.github.io/rozluka/athena/**
+
+Dvě samostatné stránky záměrně. Verze pro Ginis prošla ověřením ICZ na dávce
+z MD a do jejího dořešení se nemění; verze pro Athenu se vyvíjí a může být
+rozbitá. Každá stránka je jeden soubor bez společného kódu, takže se navzájem
+neovlivní. Stav ověřený u MD nese značka `md-overeno-2026-12-12`.
+
+Až ICZ odsouhlasí obě dávky, stránky se spojí do jedné s rozpoznáním zdroje.
+Podmínka spojení: krok 6 obou referenčních dávek musí proti spojené verzi
+projít bez jediného rozdílu. Co se v athénské verzi odchýlilo, je v
+`athena/ROZDILY.md`.
 
 ## K čemu to je
 

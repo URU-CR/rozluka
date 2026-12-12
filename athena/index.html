@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spisová rozluka — transformace dávky</title>
+<style>
+/* Pracovní stůl pro přípravu migrační dávky: načtení, rozhodnutí, zápis,
+   kontrola. Vše běží v prohlížeči, žádná data neodcházejí ven. */
+:root{--pz:#fbfbfa;--pl:#fff;--tx:#232320;--sl:#6b6b64;--li:#e2e1dc;
+      --ak:#2362a2;--ak-sl:#e8f0f8;--ok:#2f7a48;--ok-sl:#e8f3eb;
+      --ch:#a8312a;--ch-sl:#fbecea;--vr:#8a5a00;--vr-sl:#fdf4e0;
+      --pr:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+      --pz:#191917;--pl:#211f1d;--tx:#eceae4;--sl:#a3a099;--li:#38352f;
+      --ak:#7fb0e0;--ak-sl:#1d2a38;--ok:#7fc096;--ok-sl:#16281b;
+      --ch:#f08b82;--ch-sl:#2e1a18;--vr:#e0b462;--vr-sl:#2e2615}}
+:root[data-theme="dark"]{--pz:#191917;--pl:#211f1d;--tx:#eceae4;--sl:#a3a099;
+      --li:#38352f;--ak:#7fb0e0;--ak-sl:#1d2a38;--ok:#7fc096;--ok-sl:#16281b;
+      --ch:#f08b82;--ch-sl:#2e1a18;--vr:#e0b462;--vr-sl:#2e2615}
+*{box-sizing:border-box}
+body{margin:0;background:var(--pz);color:var(--tx);
+     font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button,select,input{font:inherit}
+</style>
+</head>
+<body>
+
+<style>
+.obal{max-width:1120px;margin:0 auto;padding:26px 16px 70px}
+h1{margin:0 0 4px;font-size:21px;font-weight:600;letter-spacing:-.01em}
+.lead{margin:0 0 8px;color:var(--sl);font-size:14px;max-width:72ch}
+.varovani{background:var(--vr-sl);border:1px solid var(--vr);color:var(--vr);
+          padding:10px 14px;border-radius:7px;font-size:13.5px;margin:14px 0 24px}
+.krok{background:var(--pl);border:1px solid var(--li);border-radius:9px;
+      padding:18px 20px;margin-bottom:14px}
+.krok[hidden]{display:none}
+.krok h2{margin:0 0 3px;font-size:15px;font-weight:600;
+         display:flex;align-items:baseline;gap:9px}
+.cis{display:inline-flex;align-items:center;justify-content:center;width:21px;
+     height:21px;border-radius:50%;background:var(--ak);color:#fff;font-size:12px;
+     font-weight:600;flex:none}
+.krok.hotovo .cis{background:var(--ok)}
+.krok p.n{margin:0 0 14px 30px;color:var(--sl);font-size:13.5px}
+.rada{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-left:30px}
+.tl{padding:7px 15px;border:1px solid var(--li);border-radius:6px;
+    background:var(--pz);color:var(--tx);cursor:pointer;font-size:13.5px}
+.tl:hover:not([disabled]){border-color:var(--ak);color:var(--ak)}
+.tl[disabled]{opacity:.45;cursor:default}
+.tl.hlavni{background:var(--ak);border-color:var(--ak);color:#fff}
+.tl.hlavni:hover:not([disabled]){background:var(--ak);color:#fff;filter:brightness(1.08)}
+.stav{margin-left:30px;margin-top:10px;font-size:13px;color:var(--sl)}
+.stav.ok{color:var(--ok)}
+.stav.chyba{color:var(--ch)}
+input[type=file]{display:none}
+</style>
+
+<div class="obal">
+<h1>Spisová rozluka — transformace dávky</h1>
+<p class="lead">Z exportu spisové služby původce vyrobí dávku ve tvaru, který
+čeká eSpis&nbsp;G2: jeden soubor na spis, doplněná a opravená pole, zatřídění
+a vlastník podle vašeho rozhodnutí. Soubory se zpracují v prohlížeči a nikam
+se neodesílají.</p>
+<div class="varovani" id="prohlizec" hidden></div>
+
+<!-- 1 -->
+<section class="krok" id="k1">
+  <h2><span class="cis">1</span> Číselníky</h2>
+  <p class="n">Spisový plán ÚRÚ i funkční místa jsou součástí stránky a nic
+  nahrávat nemusíte. Zabudovaná funkční místa nesou kód, název a útvar, nikoli
+  jména zaměstnanců — stránka je veřejně dostupná. Když si nahrajete snapshot
+  z OrgAdminu, doplní se k místům i jména a hledá se pak snáz.</p>
+  <div class="rada">
+    <button class="tl" id="tlPlan">Nahradit spisový plán…</button>
+    <button class="tl" id="tlFM">Nahradit funkční místa…</button>
+    <input type="file" id="vPlan" accept=".csv"><input type="file" id="vFM" accept=".xml,.csv,.txt">
+  </div>
+  <div class="stav" id="s1"></div>
+  <div class="rada" id="fmSloupce" style="margin-top:10px" hidden></div>
+</section>
+
+<!-- 2 -->
+<section class="krok" id="k2">
+  <h2><span class="cis">2</span> Zdrojová dávka</h2>
+  <p class="n">Vyberte složku s exportem. Načte se jen struktura — obsah
+  příloh se přeskakuje, takže i gigabajtová dávka je hotová za chvíli.</p>
+  <div class="rada">
+    <button class="tl hlavni" id="tlDavka">Vybrat složku s dávkou…</button>
+    <input type="file" id="vDavka" multiple webkitdirectory>
+  </div>
+  <div class="stav" id="s2"></div>
+</section>
+
+<!-- 3 -->
+<section class="krok" id="k3" hidden>
+  <h2><span class="cis">3</span> Rozhodnutí</h2>
+  <p class="n">Věcná skupina a vlastník musí být podle pravidel ICZ shodné pro
+  spis i všechny jeho dokumenty, proto se rozhoduje po spisech. Výchozí volba
+  platí všude, kde ji nepřepíšete.</p>
+<style>
+.pole{margin-left:30px;margin-bottom:14px}
+.pole label{display:block;font-size:12.5px;color:var(--sl);margin-bottom:4px}
+select{padding:6px 9px;border:1px solid var(--li);border-radius:6px;
+       background:var(--pl);color:var(--tx);max-width:100%}
+select.siroky{min-width:420px}
+table.t{width:100%;border-collapse:collapse;font-size:13px;margin-left:0}
+.t th{text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.03em;
+      color:var(--sl);font-weight:600;padding:7px 9px;border-bottom:1px solid var(--li)}
+.t td{padding:6px 9px;border-bottom:1px solid var(--li);vertical-align:middle}
+.t .mono{font-family:var(--pr);font-size:12.5px;white-space:nowrap}
+.obal-t{margin-left:30px;margin-top:6px;border:1px solid var(--li);border-radius:7px;
+        overflow:hidden}
+h3{margin:18px 0 2px 30px;font-size:13.5px;font-weight:600}
+h3+p{margin:0 0 6px 30px;color:var(--sl);font-size:12.5px}
+</style>
+  <div class="pole">
+    <label for="vychoziZnak">Výchozí věcná skupina pro celou dávku</label>
+    <select id="vychoziZnak" class="siroky"></select>
+  </div>
+  <h3>Spisy</h3>
+  <p>Přepište jen tam, kde spis patří jinam než do výchozí skupiny.</p>
+  <div class="obal-t"><table class="t" id="tabSpisy"></table></div>
+  <h3>Vlastníci</h3>
+  <p>Každý vlastník ze zdrojové dávky musí dostat funkční místo v ÚRÚ.
+  Toto přiřazení je převodník — uložte si ho a u další dávky načtěte.</p>
+  <div class="obal-t"><table class="t" id="tabVlastnici"></table></div>
+  <div class="rada" style="margin-top:14px">
+    <button class="tl" id="tlUlozRozh">Uložit rozhodnutí…</button>
+    <button class="tl" id="tlNactiRozh">Načíst rozhodnutí…</button>
+    <input type="file" id="vRozh" accept=".json">
+  </div>
+  <div class="stav" id="s3"></div>
+</section>
+
+<!-- 4 -->
+<section class="krok" id="k4" hidden>
+  <h2><span class="cis">4</span> Zápis dávky</h2>
+  <p class="n">Vznikne jeden XML na spis a protokol o všech provedených
+  změnách. Hodnoty, které ve zdroji nejsou a doplňují se, jsou v protokolu
+  označené jako smyšlené.</p>
+  <div class="rada">
+    <button class="tl hlavni" id="tlZapis">Vybrat výstupní složku a zapsat…</button>
+  </div>
+  <div class="stav" id="s4"></div>
+<style>
+.bar{height:6px;border-radius:3px;background:var(--li);overflow:hidden;
+     margin:12px 0 0 30px;max-width:520px}
+.bar i{display:block;height:100%;background:var(--ak);width:0;transition:width .15s}
+</style>
+  <div class="bar" id="bar4" hidden><i id="barva4"></i></div>
+<style>
+.soubory{margin:14px 0 0 30px;border:1px solid var(--li);border-radius:7px;
+         overflow:hidden;max-width:620px}
+.soubory div{display:flex;align-items:center;gap:12px;padding:8px 12px;font-size:13px}
+.soubory div+div{border-top:1px solid var(--li)}
+.soubory .j{flex:1;font-family:var(--pr);font-size:12.5px;overflow-wrap:anywhere}
+.soubory .v{color:var(--sl);white-space:nowrap}
+.soubory button{padding:4px 11px;border:1px solid var(--li);border-radius:5px;
+                background:var(--pz);color:var(--tx);cursor:pointer;font-size:12.5px}
+.soubory button:hover{border-color:var(--ak);color:var(--ak)}
+.soubory button.hotovo{color:var(--ok);border-color:var(--ok)}
+</style>
+  <div class="soubory" id="soubory" hidden></div>
+</section>
+
+<!-- 5 -->
+<section class="krok" id="k5" hidden>
+  <h2><span class="cis">5</span> Kontrola výsledku</h2>
+  <p class="n">Hotová dávka se zkontroluje proti validačním podmínkám ICZ.
+  Co projde tady, nemusí ICZ vracet.</p>
+  <div class="stav" id="s5"></div>
+  <div id="nalezy" style="margin-left:30px;margin-top:10px"></div>
+</section>
+
+<!-- 6 -->
+<section class="krok" id="k6">
+  <h2><span class="cis">6</span> Kontrola proti referenci</h2>
+  <p class="n">Porovná dvě sady hotových souborů — referenční, kterou už ověřila
+  ICZ, a novou. Hlásí jen to, co se oproti referenci změnilo. Slouží k ověření,
+  že úprava aplikace nerozbila to, co už jednou prošlo. Čas exportu
+  (<code>provedlKdy</code>) se liší vždy, proto se nehlásí.</p>
+  <div class="rada">
+    <button class="tl" id="tlRef">Referenční soubory…</button>
+    <input type="file" id="vRef" multiple>
+    <button class="tl" id="tlNov">Nové soubory…</button>
+    <input type="file" id="vNov" multiple>
+    <button class="tl hlavni" id="tlPorovnej">Porovnat</button>
+  </div>
+  <div class="stav" id="s6"></div>
+  <div id="rozdily" style="margin-left:30px;margin-top:10px"></div>
+</section>
+</div>
+
+<script>
+/* ===================================================================== data */
+const NS = "http://nsess.public.cz/erms/v_02_00";
+const NSICZ = "http://nsess.i.cz/erms/v_02_00";
+const PLAN_VESTAVENY = [{"kod": "1", "nazev": "ŘÍZENÍ, ORGANIZACE A KOMUNIKACE ÚŘADU", "rezim": "S5", "skupina": true}, {"kod": "1.1", "nazev": "Rozhodnutí, příkazy a opatření představených, vnitřní a služební předpisy úřadu", "rezim": "A10", "skupina": false}, {"kod": "1.2", "nazev": "Korespondence představených", "rezim": "S5", "skupina": false}, {"kod": "1.3", "nazev": "Porady představených a porady vedení, informace pro představené, úkoly a jejich plnění", "rezim": "A5", "skupina": false}, {"kod": "1.4", "nazev": "Vnitřní korespondence a interní sdělení", "rezim": "S3", "skupina": false}, {"kod": "1.5", "nazev": "Návrh vnitřního nebo služebního předpisu zpracovaného vlastním útvarem a dokumenty související s jeho projednáváním", "rezim": "A5", "skupina": false}, {"kod": "1.6", "nazev": "Návrhy vnitřních a služebních předpisů zpracovaných jiným útvarem, připomínky k nim", "rezim": "S5", "skupina": false}, {"kod": "1.7", "nazev": "Stížnosti, petice, podněty a oznámení občanů a odpovědi na ně", "rezim": "S5", "skupina": false}, {"kod": "1.8", "nazev": "Žádosti o informace podle zákona č. 106/1999 Sb., poskytnuté informace a odpovědi", "rezim": "A5", "skupina": false}, {"kod": "1.9", "nazev": "Výroční zprávy o poskytování informací podle zákona č. 106/1999 Sb. a z agendy ochrany osobních údajů", "rezim": "A5", "skupina": false}, {"kod": "1.10", "nazev": "Dokumentace související s výkonem agendy pověřence pro ochranu osobních údajů", "rezim": "S10", "skupina": false}, {"kod": "1.12", "nazev": "Plné moci a pověření k zastupování úřadu navenek", "rezim": "A10", "skupina": false}, {"kod": "1.13", "nazev": "Pověření a zmocnění zaměstnanců k výkonu činností uvnitř úřadu", "rezim": "S5", "skupina": false}, {"kod": "1.14", "nazev": "Zápisy z porad odborů, oddělení, komisí a pracovních skupin", "rezim": "S5", "skupina": false}, {"kod": "1.15", "nazev": "Evidence stížností a petic", "rezim": "A10", "skupina": false}, {"kod": "1.16", "nazev": "Vnitřní oznamovací systém podle zákona č. 171/2023 Sb. (evidence a podaná oznámení, související korespondence, návrhy opatření)", "rezim": "S5", "skupina": false}, {"kod": "1.17", "nazev": "Protikorupční program úřadu a prošetřovatel", "rezim": "S5", "skupina": false}, {"kod": "1.18", "nazev": "Výroční zpráva o činnosti úřadu a podklady k ní", "rezim": "A10", "skupina": false}, {"kod": "1.19", "nazev": "Plán činnosti úřadu a pracovní podklady vedení", "rezim": "S5", "skupina": false}, {"kod": "1.20", "nazev": "Podklady pro zpracování výroční zprávy", "rezim": "S3", "skupina": false}, {"kod": "1.21", "nazev": "Předávání funkce představeného — dokumentace", "rezim": "A10", "skupina": false}, {"kod": "1.22", "nazev": "Pozvánky na jednání, semináře a kontrolní dny", "rezim": "S1", "skupina": false}, {"kod": "1.23", "nazev": "Komunikace s Nejvyšším kontrolním úřadem, s ústředními správními úřady a s dalšími orgány veřejné moci, kontroly provedené u úřadu externími kontrolními orgány", "rezim": "A5", "skupina": false}, {"kod": "2", "nazev": "LEGISLATIVNÍ A PRÁVNÍ ZÁLEŽITOSTI", "rezim": "A10", "skupina": true}, {"kod": "2.1", "nazev": "Soudní spory, správní žaloby a kasační stížnosti ve věcech rozhodnutí úřadu", "rezim": "A10", "skupina": false}, {"kod": "2.2", "nazev": "Právní poradenství, stanoviska, analýzy a právní podpora", "rezim": "S5", "skupina": false}, {"kod": "2.3", "nazev": "Smlouvy a dohody mimo režim zákona o zadávání veřejných zakázek, smlouvy mezinárodní, nájemní a o dílo", "rezim": "A10", "skupina": false}, {"kod": "2.4", "nazev": "Posuzování a připomínkování návrhů právních předpisů jiných předkladatelů", "rezim": "S5", "skupina": false}, {"kod": "2.5", "nazev": "Trestní oznámení a písemnosti týkající se trestního řízení", "rezim": "A10", "skupina": false}, {"kod": "2.6", "nazev": "Exekuční a insolvenční řízení", "rezim": "S5", "skupina": false}, {"kod": "2.7", "nazev": "Příprava návrhů právních předpisů v působnosti úřadu a jejich projednávání", "rezim": "A10", "skupina": false}, {"kod": "2.8", "nazev": "Plán legislativní činnosti a výhledy legislativních prací", "rezim": "A5", "skupina": false}, {"kod": "2.9", "nazev": "Agenda práva Evropské unie, transpozice, notifikace a zprávy pro orgány EU", "rezim": "A10", "skupina": false}, {"kod": "3", "nazev": "VEŘEJNÉ ZAKÁZKY", "rezim": "A10", "skupina": true}, {"kod": "3.1", "nazev": "Veřejné zakázky nadlimitní a podlimitní — kompletní dokumentace zakázky nebo soutěže", "rezim": "A10", "skupina": false}, {"kod": "3.2", "nazev": "Veřejné zakázky malého rozsahu — kompletní dokumentace", "rezim": "S10", "skupina": false}, {"kod": "3.4", "nazev": "Nerealizované a zrušené veřejné zakázky, poptávková řízení a průzkumy trhu", "rezim": "S5", "skupina": false}, {"kod": "3.5", "nazev": "Smlouvy vyplývající z veřejných zakázek včetně likvidačních formulářů smluv", "rezim": "S15", "skupina": false}, {"kod": "3.8", "nazev": "Registr veřejných zakázek", "rezim": "A10", "skupina": false}, {"kod": "4", "nazev": "SPRÁVNÍ ŘÍZENÍ O VYHRAZENÝCH STAVBÁCH", "rezim": "A10", "skupina": true}, {"kod": "4.1", "nazev": "Správní řízení vedené úřadem", "rezim": "A10", "skupina": false}, {"kod": "4.2", "nazev": "Odvolací a přezkumné řízení, řízení o obnově řízení", "rezim": "A10", "skupina": false}, {"kod": "4.3", "nazev": "Řízení podle stavebního zákona ve věci staveb dálnic a ostatních pozemních komunikací, staveb celostátních a městských drah a civilních leteckých staveb", "rezim": "A15E2", "skupina": false}, {"kod": "4.4", "nazev": "Řízení podle stavebního zákona ve věci staveb jaderných zařízení", "rezim": "A30E2", "skupina": false}, {"kod": "4.5", "nazev": "Řízení podle stavebního zákona ve věci staveb produktovodů, zařízení pro přenos elektřiny, zařízení pro přepravu a uskladňování plynu a výroben elektřiny o celkovém instalovaném elektrickém výkonu 100 MW a více", "rezim": "A15E2", "skupina": false}, {"kod": "4.6", "nazev": "Řízení podle stavebního zákona ve věci ostatních vyhrazených staveb a staveb s nimi souvisejících", "rezim": "A10", "skupina": false}, {"kod": "4.7", "nazev": "Vyvlastňovací řízení", "rezim": "A10", "skupina": false}, {"kod": "4.8", "nazev": "Korespondence se stavebníky a ostatní správní agenda", "rezim": "S10", "skupina": false}, {"kod": "4.9", "nazev": "Činnost rozkladové komise", "rezim": "A10", "skupina": false}, {"kod": "4.10", "nazev": "Řízení podle stavebního zákona ve věci staveb vodních děl", "rezim": "A15E2", "skupina": false}, {"kod": "4.11", "nazev": "Řízení podle stavebního zákona ve věci staveb výroben elektřiny o celkovém instalovaném elektrickém výkonu nižším než 100 MW a staveb obnovitelných zdrojů energie", "rezim": "A15E2", "skupina": false}, {"kod": "4.12", "nazev": "Řízení podle stavebního zákona ve věci staveb průmyslových a těžebních", "rezim": "A10", "skupina": false}, {"kod": "4.13", "nazev": "Řízení podle stavebního zákona ve věci staveb pro bydlení", "rezim": "A10", "skupina": false}, {"kod": "4.14", "nazev": "Dohodovací řízení a řešení rozporů", "rezim": "S10", "skupina": false}, {"kod": "4.15", "nazev": "Územní opatření o stavební uzávěře a územní opatření o sanaci území", "rezim": "S10", "skupina": false}, {"kod": "4.16", "nazev": "Opatření proti nečinnosti", "rezim": "S5", "skupina": false}, {"kod": "4.17", "nazev": "Náhrada škody způsobené nezákonným rozhodnutím nebo nesprávným úředním postupem podle zákona č. 82/1998 Sb.", "rezim": "S10", "skupina": false}, {"kod": "5", "nazev": "KONTROLNÍ ČINNOST A INTERNÍ AUDIT", "rezim": "A10", "skupina": true}, {"kod": "5.1", "nazev": "Výstupy z provedených auditů a kontrol — auditní a kontrolní spisy, zprávy, protokoly, nápravná opatření", "rezim": "A10", "skupina": false}, {"kod": "5.3", "nazev": "Plány auditní a kontrolní činnosti, jejich vyhodnocení, koncepce a metodika", "rezim": "S5", "skupina": false}, {"kod": "6", "nazev": "PERSONALISTIKA A PÉČE O ZAMĚSTNANCE", "rezim": "S5", "skupina": true}, {"kod": "6.1", "nazev": "Osobní spis zaměstnance", "rezim": "S45", "skupina": false}, {"kod": "6.2", "nazev": "Dokumenty o vzniku, změnách a skončení pracovního nebo služebního poměru mimo osobní spis, dohody o pracích konaných mimo pracovní poměr, zápočtové listy", "rezim": "S10", "skupina": false}, {"kod": "6.3", "nazev": "Výběrová řízení včetně veškeré dokumentace", "rezim": "S5", "skupina": false}, {"kod": "6.4", "nazev": "Vzdělávání zaměstnanců, úřednická zkouška", "rezim": "S5", "skupina": false}, {"kod": "6.5", "nazev": "Pracovnělékařské služby, lékařská preventivní péče, bezpečnost a ochrana zdraví při práci a požární ochrana", "rezim": "S10", "skupina": false}, {"kod": "6.6", "nazev": "Kárné řízení a jiná řízení v personálních záležitostech", "rezim": "S10", "skupina": false}, {"kod": "6.7", "nazev": "Fond kulturních a sociálních potřeb — evidence příspěvků, žádosti, komise, vyúčtování", "rezim": "S5", "skupina": false}, {"kod": "6.8", "nazev": "Kolektivní smlouva a kolektivní vyjednávání", "rezim": "A5", "skupina": false}, {"kod": "6.10", "nazev": "Korespondence s uchazeči o zaměstnání, žádosti o zaměstnání a životopisy", "rezim": "S3", "skupina": false}, {"kod": "6.11", "nazev": "Jmenovací a odvolací dopisy představených", "rezim": "A5", "skupina": false}, {"kod": "6.12", "nazev": "Pracovní úrazy a záznamy z kontrol bezpečnosti práce a požární ochrany", "rezim": "A10", "skupina": false}, {"kod": "6.13", "nazev": "Systemizace, pracovní a služební místa, popisy činností, platové zařazení", "rezim": "S5", "skupina": false}, {"kod": "6.14", "nazev": "Statistika a výkaznictví v personální a mzdové oblasti — roční", "rezim": "A10", "skupina": false}, {"kod": "6.15", "nazev": "Personální zprávy a přehledy pro nadřízené a kontrolní orgány", "rezim": "S5", "skupina": false}, {"kod": "7", "nazev": "EKONOMIKA A FINANCE", "rezim": "S5", "skupina": true}, {"kod": "7.1", "nazev": "Roční souhrnné výkazy a zprávy — technicko-hospodářské zprávy a komplexní rozbory, roční účetní závěrky a výkazy, závěrečný účet a kapitolní sešit, zprávy o činnosti a hospodaření", "rezim": "A10", "skupina": false}, {"kod": "7.2", "nazev": "Rozpis schváleného rozpočtu, rozpočtová opatření, plnění rozpočtu a programové financování včetně formulářů EDS/SMVS", "rezim": "S10", "skupina": false}, {"kod": "7.4", "nazev": "Dotace", "rezim": "S5", "skupina": false}, {"kod": "7.5", "nazev": "Podpisové vzory", "rezim": "S5", "skupina": false}, {"kod": "7.7", "nazev": "Účetnictví obecně, hlavní účetní kniha, účetní závěrky čtvrtletní a základní sestavy", "rezim": "S10", "skupina": false}, {"kod": "7.8", "nazev": "Interní účetní doklady, faktury, bankovní a pokladní doklady, účetní deník a ostatní sestavy, předběžná kontrola po vzniku závazku", "rezim": "S5", "skupina": false}, {"kod": "7.9", "nazev": "Daňová přiznání, daně, dávky, poplatky a pojištění, korespondence s finančním úřadem v oblasti daní a porušení rozpočtové kázně", "rezim": "S10", "skupina": false}, {"kod": "7.12", "nazev": "Předběžná řídicí kontrola před vznikem závazku nebo nároku na příjem včetně schválených žádanek, objednávek a limitovaných příslibů", "rezim": "S5", "skupina": false}, {"kod": "7.13", "nazev": "Informace a podklady pro sestavování rozpočtu, analytické a ostatní finanční rozbory", "rezim": "S5", "skupina": false}, {"kod": "7.14", "nazev": "Bankovní výpisy", "rezim": "S1", "skupina": false}, {"kod": "7.15", "nazev": "Informace, opatření, přehledy a zprávy České národní banky", "rezim": "S3", "skupina": false}, {"kod": "7.16", "nazev": "Penalizace, nájmy a pronájmy bytových a nebytových prostor", "rezim": "S5", "skupina": false}, {"kod": "8", "nazev": "MZDOVÉ ÚČETNICTVÍ", "rezim": "S10", "skupina": true}, {"kod": "8.1", "nazev": "Mzdové listy a evidenční listy důchodového pojištění", "rezim": "S45", "skupina": false}, {"kod": "8.2", "nazev": "Podklady pro zpracování mezd (docházka, dovolenky, práce přesčas, pracovní a životní výročí), potvrzení pracovní neschopnosti a ostatní dokumenty mzdové agendy", "rezim": "S5", "skupina": false}, {"kod": "8.3", "nazev": "Mzdové rekapitulace a výplatní pásky, dohody o srážkách ze mzdy, doklady o pojistném na sociální zabezpečení a zdravotní pojištění, prohlášení k dani a roční zúčtování záloh", "rezim": "S10", "skupina": false}, {"kod": "8.10", "nazev": "Roční přehled příjmů z pracovního poměru", "rezim": "S20", "skupina": false}, {"kod": "9", "nazev": "SPRÁVA MAJETKU A MAJETKOVÉ ZÁLEŽITOSTI", "rezim": "S10", "skupina": true}, {"kod": "9.1", "nazev": "Rozhodnutí o trvalé nebo dočasné nepotřebnosti majetku, zařazení a vyřazení majetku, vyřazovací protokoly, inventarizace", "rezim": "S5", "skupina": false}, {"kod": "9.2", "nazev": "Revize technických zařízení", "rezim": "S5", "skupina": false}, {"kod": "9.3", "nazev": "Záruční listy a ostatní doklady k záruce, reklamace, ustanovení škodní a likvidační komise, škodní a likvidační protokoly", "rezim": "S10", "skupina": false}, {"kod": "9.4", "nazev": "Evidence movitého majetku a dokumenty s ním související, investiční a drobný majetek", "rezim": "S10", "skupina": false}, {"kod": "9.6", "nazev": "Nabývání, převody a vlastnická práva k nemovitému majetku, evidence a pasportizace nemovitého majetku, souhlas s prodejem nepotřebného nemovitého majetku", "rezim": "A10", "skupina": false}, {"kod": "9.9", "nazev": "Žádanky, korespondence a materiálně technické zásobování skladu", "rezim": "S10", "skupina": false}, {"kod": "9.10", "nazev": "Dodací a přejímací listy skladu", "rezim": "S3", "skupina": false}, {"kod": "9.11", "nazev": "Bezúplatné převody movitého majetku", "rezim": "S5", "skupina": false}, {"kod": "9.12", "nazev": "Dokumentace k technickým zařízením budov (výtah, klimatizace, protipožární odsávání, kotelna, ostatní), údržba budov a vyúčtování služeb", "rezim": "S10", "skupina": false}, {"kod": "9.13", "nazev": "Stavební dokumentace budov v užívání úřadu", "rezim": "A10", "skupina": false}, {"kod": "9.14", "nazev": "Osobní karty zaměstnanců na svěřený majetek", "rezim": "S3", "skupina": false}, {"kod": "9.15", "nazev": "Pojištění majetku", "rezim": "A10", "skupina": false}, {"kod": "9.16", "nazev": "Dislokace útvarů a zaměstnanců, stěhovací služby", "rezim": "S5", "skupina": false}, {"kod": "10", "nazev": "SLUŽEBNÍ CESTY A DOPRAVNÍ PROSTŘEDKY", "rezim": "S10", "skupina": true}, {"kod": "10.1", "nazev": "Služební a pracovní cesty tuzemské i zahraniční — plány, návrhy, cestovní příkazy, vyúčtování", "rezim": "S10", "skupina": false}, {"kod": "10.2", "nazev": "Zprávy ze služebních cest", "rezim": "A5", "skupina": false}, {"kod": "10.3", "nazev": "Kniha jízd a žádanky o přepravu", "rezim": "S3", "skupina": false}, {"kod": "10.4", "nazev": "Provoz služebních vozidel — školení řidičů, dopravní nehody, technické a servisní prohlídky, údržba a opravy, pojištění, přestupky, karty CCS a spotřeba pohonných hmot", "rezim": "S5", "skupina": false}, {"kod": "11", "nazev": "SPISOVÁ SLUŽBA A RAZÍTKA", "rezim": "A10", "skupina": true}, {"kod": "11.1", "nazev": "Zřízení a provoz centrální spisovny a správního archivu, evidenční pomůcky v listinné podobě, podací deník", "rezim": "A10", "skupina": false}, {"kod": "11.3", "nazev": "Doručovací archy, poštovní podací archy, dokumentace poštovního styku a agenda jmenných rejstříků", "rezim": "S3", "skupina": false}, {"kod": "11.4", "nazev": "Skartační návrhy a protokoly o výběru archiválií a o skartačním řízení", "rezim": "A10", "skupina": false}, {"kod": "11.5", "nazev": "Přírůstková evidence spisovny, evidence výpůjček a předávací protokoly dokumentů do spisovny", "rezim": "S10", "skupina": false}, {"kod": "11.6", "nazev": "Korespondence ve věci spisoven a v nich uložených dokumentů, korespondence s archivy mimo výběr archiválií", "rezim": "S5", "skupina": false}, {"kod": "11.8", "nazev": "Centrální evidence smluv — archivace smluv", "rezim": "A10", "skupina": false}, {"kod": "11.9", "nazev": "Transakční protokol", "rezim": "A10", "skupina": false}, {"kod": "11.10", "nazev": "Evidence razítek úřadu a agenda s ní související", "rezim": "A10", "skupina": false}, {"kod": "11.12", "nazev": "Protokoly o ztrátách dokumentů", "rezim": "A10", "skupina": false}, {"kod": "12", "nazev": "VÝPOČETNÍ TECHNIKA A INFORMATIKA", "rezim": "S10", "skupina": true}, {"kod": "12.1", "nazev": "Koncepce a rozvoj informačních a komunikačních technologií", "rezim": "A5", "skupina": false}, {"kod": "12.2", "nazev": "Kybernetická bezpečnost a dokumenty s ní související", "rezim": "S10", "skupina": false}, {"kod": "12.3", "nazev": "Infrastruktura, správa a provoz ICT, technická a provozní dokumentace, nákup a údržba výpočetní techniky", "rezim": "S10", "skupina": false}, {"kod": "12.4", "nazev": "Datové a programové vybavení, licence, instalační média, správa a evidence certifikátů, softwarový audit", "rezim": "S10", "skupina": false}, {"kod": "12.6", "nazev": "Informační systémy pro provoz úřadu včetně dokumentace k elektronické spisové službě a typových spisů informačních systémů", "rezim": "A10", "skupina": false}, {"kod": "12.8", "nazev": "Uživatelská podpora, správa mobilních telefonů a ostatní provozní agenda ICT", "rezim": "S3", "skupina": false}, {"kod": "13", "nazev": "ÚZEMNÍ PLÁNOVÁNÍ A ÚZEMNÍ ROZVOJ", "rezim": "S5", "skupina": true}, {"kod": "13.1", "nazev": "Územně plánovací dokumentace, územně plánovací podklady a Politika územního rozvoje — zpracování, pořizování a dokumentace", "rezim": "A10", "skupina": false}, {"kod": "13.2", "nazev": "Kontrola územně plánovací dokumentace ve vztahu ke krajským úřadům a hlavnímu městu Praze", "rezim": "S5", "skupina": false}, {"kod": "13.3", "nazev": "Informace o územním rozvoji, územně analytické podklady a evidence územně plánovací činnosti", "rezim": "A10", "skupina": false}, {"kod": "13.4", "nazev": "Závěrečné zprávy o řešení úkolů a oponentní posudky", "rezim": "A10", "skupina": false}, {"kod": "13.5", "nazev": "Mezinárodní spolupráce v oblasti územního rozvoje a jednání se zahraničními partnery", "rezim": "A10", "skupina": false}, {"kod": "13.6", "nazev": "Podklady k řešení úkolů, dílčí zprávy, dotazníky, zápisy z kontrolních dnů a operativních porad, spolupráce s externími dodavateli, výstupy ze smluv o dílo", "rezim": "S5", "skupina": false}, {"kod": "13.7", "nazev": "Řešení problematiky územního plánování, účast v pracovních skupinách a orgánech, spolupráce s nevládními organizacemi", "rezim": "S5", "skupina": false}, {"kod": "13.8", "nazev": "Politika architektury a stavební kultury, udržitelný rozvoj území, obnova území postižených pohromami", "rezim": "S5", "skupina": false}, {"kod": "13.9", "nazev": "Provozní a digitalizační činnosti v oblasti územního plánování", "rezim": "S5", "skupina": false}, {"kod": "14", "nazev": "METODICKÁ ČINNOST A TRANSFORMACE STAVEBNÍ SPRÁVY", "rezim": "A10", "skupina": true}, {"kod": "14.1", "nazev": "Metodická a výkladová stanoviska k stavebnímu zákonu, metodické pokyny a metodiky", "rezim": "A10", "skupina": false}, {"kod": "14.2", "nazev": "Metodické dotazy a konzultace stavebních úřadů, dotčených orgánů a veřejnosti, součinnost stavebních úřadů", "rezim": "S5", "skupina": false}, {"kod": "14.3", "nazev": "Poradní sbor pro aplikaci stavebního práva", "rezim": "A5", "skupina": false}, {"kod": "14.4", "nazev": "Technické požadavky na stavby, technická normalizace a harmonizace technických předpisů, podněty k úpravě technických norem a certifikaci stavebních výrobků", "rezim": "A5", "skupina": false}, {"kod": "14.5", "nazev": "Opakující se vady ve výstavbě a návrhy opatření k jejich předcházení", "rezim": "S5", "skupina": false}, {"kod": "14.6", "nazev": "Státní dozor nad činností autorizovaných inspektorů", "rezim": "A5", "skupina": false}, {"kod": "14.7", "nazev": "Zvláštní odborná způsobilost úředníků a výjimky z kvalifikačních požadavků", "rezim": "S10", "skupina": false}, {"kod": "14.8", "nazev": "Analýzy stavu na úseku stavebního řádu a územního plánování", "rezim": "S5", "skupina": false}, {"kod": "14.9", "nazev": "Transformace státní stavební správy — koncepce, implementace a realizace", "rezim": "A10", "skupina": false}, {"kod": "14.10", "nazev": "Transformace území — dokumentace k jednotlivým územím", "rezim": "A10", "skupina": false}, {"kod": "15", "nazev": "OCHRANA VEŘEJNÝCH ZÁJMŮ", "rezim": "A10", "skupina": true}, {"kod": "15.1", "nazev": "Závazná stanoviska a vyjádření k ochraně životního prostředí", "rezim": "A10", "skupina": false}, {"kod": "15.2", "nazev": "Závazná stanoviska a vyjádření k ochraně ostatních chráněných veřejných zájmů", "rezim": "A10", "skupina": false}, {"kod": "15.3", "nazev": "Závazná stanoviska a vyjádření k ochraně veřejného zdraví", "rezim": "A10", "skupina": false}, {"kod": "15.4", "nazev": "Posuzování vlivů na životní prostředí — dokumentace k postupům podle zákona č. 100/2001 Sb.", "rezim": "A10", "skupina": false}, {"kod": "16", "nazev": "PUBLIKAČNÍ ČINNOST A KNIHOVNA", "rezim": "A10", "skupina": true}, {"kod": "16.1", "nazev": "Vydávání periodik a publikací — redakční rada, zápisy", "rezim": "A10", "skupina": false}, {"kod": "16.2", "nazev": "Vlastní publikační činnost (časopis, publikace, internetové publikace, databáze), recenze a objednávky", "rezim": "S5", "skupina": false}, {"kod": "16.3", "nazev": "Korektury jednotlivých čísel periodika", "rezim": "S1", "skupina": false}, {"kod": "16.4", "nazev": "Operativní agenda redakce", "rezim": "S3", "skupina": false}, {"kod": "16.5", "nazev": "Knihovní fond — agenda ISBN, kartotéka periodik, seznamy knižních přírůstků a úbytků, statistické výkazy NIPOS", "rezim": "A10", "skupina": false}, {"kod": "16.6", "nazev": "Provozní agenda knihovny — inventura, korespondence, ostatní", "rezim": "S5", "skupina": false}, {"kod": "16.7", "nazev": "Kopie faktur za nákup knih a periodik", "rezim": "S3", "skupina": false}, {"kod": "16.8", "nazev": "Poskytování informací veřejnosti a hromadným sdělovacím prostředkům, public relations", "rezim": "A5", "skupina": false}];
+
+const FM_VESTAVENA = [{"kod": "ADM", "nazev": "Administrátor SPS", "utvar": "DESU"}, {"kod": "SEC_02", "nazev": "Dopravní a energetický stavební úřad - sekretariát", "utvar": "DESU"}, {"kod": "REF_001", "nazev": "Dopravní energetický a stavební úřad", "utvar": "DESU"}, {"kod": "SEC_01", "nazev": "Dopravní energetický a stavební úřad", "utvar": "DESU"}, {"kod": "Lektor", "nazev": "Lektor", "utvar": "DESU"}, {"kod": "MIGRACE_CBAN_BRNO", "nazev": "Migrace CBAN Brno", "utvar": "DESU"}, {"kod": "MIGRACE_CBAN_HRADEC", "nazev": "Migrace CBAN Hradec", "utvar": "DESU"}, {"kod": "MIGRACE_CBAN_MOST", "nazev": "Migrace CBAN Most", "utvar": "DESU"}, {"kod": "MIGRACE_CBAN_OSTRAVA", "nazev": "Migrace CBAN Ostrava", "utvar": "DESU"}, {"kod": "MIGRACE_CBAN_SOKOLOV", "nazev": "Migrace CBAN Sokolov", "utvar": "DESU"}, {"kod": "MIGRACE_DU", "nazev": "Migrace DU", "utvar": "DESU"}, {"kod": "MIGRACE_MDCR", "nazev": "Migrace MDCR", "utvar": "DESU"}, {"kod": "MIGRACE_MHMP", "nazev": "Migrace MHMP", "utvar": "DESU"}, {"kod": "MIGRACE_MPO", "nazev": "Migrace MPO", "utvar": "DESU"}, {"kod": "spsADM", "nazev": "spsADM", "utvar": "DESU"}, {"kod": "RED_01", "nazev": "ředitel", "utvar": "DESU"}, {"kod": "RED_04", "nazev": "Odbor energetických staveb", "utvar": "Odbor energetických staveb"}, {"kod": "SEC_05", "nazev": "Odbor energetických staveb", "utvar": "Odbor energetických staveb"}, {"kod": "RED_11", "nazev": "Odbor legislativní", "utvar": "Odbor legislativní"}, {"kod": "RED_07", "nazev": "Odbor metodiky stavebního řádu", "utvar": "Odbor metodiky stavebního řádu"}, {"kod": "SEC_10", "nazev": "Odbor metodiky stavebního řádu", "utvar": "Odbor metodiky stavebního řádu"}, {"kod": "RED_14", "nazev": "Odbor ochrany ostatních chráněných veřejných zájmů", "utvar": "Odbor ochrany ostatních chráněných veřejných zájmů"}, {"kod": "RED_13", "nazev": "Odbor ochrany životního prostředí", "utvar": "Odbor ochrany životního prostředí"}, {"kod": "RED_10", "nazev": "Odbor odvolací a přezkumné agendy I", "utvar": "Odbor odvolací a přezkumné agendy"}, {"kod": "SEC_12", "nazev": "Odbor odvolací a přezkumné agendy I", "utvar": "Odbor odvolací a přezkumné agendy"}, {"kod": "RED_06", "nazev": "Odbor personální, ekonomický a provozní", "utvar": "Odbor personální, ekonomický a provozní"}, {"kod": "RED_05", "nazev": "Odbor plánování a správy NGÚP", "utvar": "Odbor plánování a správy NGÚP"}, {"kod": "SEC_11", "nazev": "Odbor plánování a správy NGÚP", "utvar": "Odbor plánování a správy NGÚP"}, {"kod": "RED_03", "nazev": "Odbor staveb drah", "utvar": "Odbor staveb drah"}, {"kod": "SEC_03_opravne_misto", "nazev": "Odbor staveb drah", "utvar": "Odbor staveb drah"}, {"kod": "RED_12", "nazev": "Odbor staveb pro bydlení", "utvar": "Odbor staveb pro bydlení"}, {"kod": "RED_08", "nazev": "Odbor transformace státní stavební správy", "utvar": "Odbor transformace státní stavební správy"}, {"kod": "RED_09", "nazev": "Odbor zpracování územně plánovací dokumentace", "utvar": "Odbor zpracování územně plánovací dokumentace"}, {"kod": "REF_155", "nazev": "Odbor zpracování územně plánovací dokumentace", "utvar": "Odbor zpracování územně plánovací dokumentace"}, {"kod": "REF_156", "nazev": "Odbor zpracování územně plánovací dokumentace", "utvar": "Odbor zpracování územně plánovací dokumentace"}, {"kod": "REF_157", "nazev": "Odbor zpracování územně plánovací dokumentace", "utvar": "Odbor zpracování územně plánovací dokumentace"}, {"kod": "REF_154", "nazev": "Odbor zpracování územně plánovací dokumentace", "utvar": "Odbor zpracování územně plánovací dokumentace"}, {"kod": "VED_35", "nazev": "Oddělení ekonomické", "utvar": "Oddělení ekonomické"}, {"kod": "VED_08", "nazev": "Oddělení energetických liniových staveb", "utvar": "Oddělení energetických liniových staveb"}, {"kod": "REF_038", "nazev": "Oddělení energetických liniových staveb", "utvar": "Oddělení energetických liniových staveb"}, {"kod": "REF_103", "nazev": "Oddělení energetických liniových staveb", "utvar": "Oddělení energetických liniových staveb"}, {"kod": "REF_042", "nazev": "Oddělení energetických liniových staveb", "utvar": "Oddělení energetických liniových staveb"}, {"kod": "REF_043", "nazev": "Oddělení energetických liniových staveb", "utvar": "Oddělení energetických liniových staveb"}, {"kod": "REF_109", "nazev": "Oddělení energetických liniových staveb", "utvar": "Oddělení energetických liniových staveb"}, {"kod": "REF_111", "nazev": "Oddělení energetických liniových staveb", "utvar": "Oddělení energetických liniových staveb"}, {"kod": "VED_43", "nazev": "Oddělení evropské legislativy", "utvar": "Oddělení evropské legislativy"}, {"kod": "REF_192", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "REF_146", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "REF_147", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "REF_148", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "REF_149", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "REF_150", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "VED_26", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "REF_195", "nazev": "Oddělení implementace", "utvar": "Oddělení implementace"}, {"kod": "VED_27", "nazev": "Oddělení informací o územním rozvoji", "utvar": "Oddělení informací o územním rozvoji"}, {"kod": "REF_158", "nazev": "Oddělení informací o územním rozvoji", "utvar": "Oddělení informací o územním rozvoji"}, {"kod": "REF_163", "nazev": "Oddělení informací o územním rozvoji", "utvar": "Oddělení informací o územním rozvoji"}, {"kod": "REF_161", "nazev": "Oddělení informací o územním rozvoji", "utvar": "Oddělení informací o územním rozvoji"}, {"kod": "REF_162", "nazev": "Oddělení informací o územním rozvoji", "utvar": "Oddělení informací o územním rozvoji"}, {"kod": "REF_159", "nazev": "Oddělení informací o územním rozvoji", "utvar": "Oddělení informací o územním rozvoji"}, {"kod": "REF_160", "nazev": "Oddělení informací o územním rozvoji", "utvar": "Oddělení informací o územním rozvoji"}, {"kod": "VED_21", "nazev": "Oddělení koncepční a metodické", "utvar": "Oddělení koncepční a metodické"}, {"kod": "REF_128", "nazev": "Oddělení koncepční a metodické", "utvar": "Oddělení koncepční a metodické"}, {"kod": "REF_129", "nazev": "Oddělení koncepční a metodické", "utvar": "Oddělení koncepční a metodické"}, {"kod": "REF_130", "nazev": "Oddělení koncepční a metodické", "utvar": "Oddělení koncepční a metodické"}, {"kod": "REF_131", "nazev": "Oddělení koncepční a metodické", "utvar": "Oddělení koncepční a metodické"}, {"kod": "REF_126", "nazev": "Oddělení koncepční a metodické", "utvar": "Oddělení koncepční a metodické"}, {"kod": "REF_127", "nazev": "Oddělení koncepční a metodické", "utvar": "Oddělení koncepční a metodické"}, {"kod": "VED_23", "nazev": "Oddělení metodické", "utvar": "Oddělení metodické"}, {"kod": "REF_138", "nazev": "Oddělení metodické", "utvar": "Oddělení metodické"}, {"kod": "REF_139", "nazev": "Oddělení metodické", "utvar": "Oddělení metodické"}, {"kod": "REF_140", "nazev": "Oddělení metodické", "utvar": "Oddělení metodické"}, {"kod": "VED_42", "nazev": "Oddělení národní legislativy", "utvar": "Oddělení národní legislativy"}, {"kod": "VED_47", "nazev": "Oddělení ochrany ostatních chráněných veřejných zájmů 1", "utvar": "Oddělení ochrany ostatních chráněných veřejných zájmů 1"}, {"kod": "VED_48", "nazev": "Oddělení ochrany ostatních chráněných veřejných zájmů 2", "utvar": "Oddělení ochrany ostatních chráněných veřejných zájmů 2"}, {"kod": "VED_44", "nazev": "Oddělení ochrany životního prostředí 1", "utvar": "Oddělení ochrany životního prostředí 1"}, {"kod": "VED_45", "nazev": "Oddělení ochrany životního prostředí 2", "utvar": "Oddělení ochrany životního prostředí 2"}, {"kod": "VED_46", "nazev": "Oddělení ochrany životního prostředí 3", "utvar": "Oddělení ochrany životního prostředí 3"}, {"kod": "VED_29", "nazev": "Oddělení odvolací a přezkumné agendy I", "utvar": "Oddělení odvolací a přezkumné agendy I"}, {"kod": "REF_180", "nazev": "Oddělení odvolací a přezkumné agendy I", "utvar": "Oddělení odvolací a přezkumné agendy I"}, {"kod": "REF_176", "nazev": "Oddělení odvolací a přezkumné agendy I", "utvar": "Oddělení odvolací a přezkumné agendy I"}, {"kod": "REF_177", "nazev": "Oddělení odvolací a přezkumné agendy I", "utvar": "Oddělení odvolací a přezkumné agendy I"}, {"kod": "REF_178", "nazev": "Oddělení odvolací a přezkumné agendy I", "utvar": "Oddělení odvolací a přezkumné agendy I"}, {"kod": "REF_179", "nazev": "Oddělení odvolací a přezkumné agendy I", "utvar": "Oddělení odvolací a přezkumné agendy I"}, {"kod": "VED_30", "nazev": "Oddělení odvolací a přezkumné agendy II", "utvar": "Oddělení odvolací a přezkumné agendy II"}, {"kod": "REF_184", "nazev": "Oddělení odvolací a přezkumné agendy II", "utvar": "Oddělení odvolací a přezkumné agendy II"}, {"kod": "REF_185", "nazev": "Oddělení odvolací a přezkumné agendy II", "utvar": "Oddělení odvolací a přezkumné agendy II"}, {"kod": "REF_183", "nazev": "Oddělení odvolací a přezkumné agendy II", "utvar": "Oddělení odvolací a přezkumné agendy II"}, {"kod": "REF_181", "nazev": "Oddělení odvolací a přezkumné agendy II", "utvar": "Oddělení odvolací a přezkumné agendy II"}, {"kod": "REF_182", "nazev": "Oddělení odvolací a přezkumné agendy II", "utvar": "Oddělení odvolací a přezkumné agendy II"}, {"kod": "VED_31", "nazev": "Oddělení odvolací a přezkumné agendy III", "utvar": "Oddělení odvolací a přezkumné agendy III"}, {"kod": "REF_188", "nazev": "Oddělení odvolací a přezkumné agendy III", "utvar": "Oddělení odvolací a přezkumné agendy III"}, {"kod": "REF_189", "nazev": "Oddělení odvolací a přezkumné agendy III", "utvar": "Oddělení odvolací a přezkumné agendy III"}, {"kod": "REF_190", "nazev": "Oddělení odvolací a přezkumné agendy III", "utvar": "Oddělení odvolací a přezkumné agendy III"}, {"kod": "REF_191", "nazev": "Oddělení odvolací a přezkumné agendy III", "utvar": "Oddělení odvolací a přezkumné agendy III"}, {"kod": "REF_187", "nazev": "Oddělení odvolací a přezkumné agendy III", "utvar": "Oddělení odvolací a přezkumné agendy III"}, {"kod": "REF_186", "nazev": "Oddělení odvolací a přezkumné agendy III", "utvar": "Oddělení odvolací a přezkumné agendy III"}, {"kod": "VED_19", "nazev": "Oddělení plánování", "utvar": "Oddělení plánování"}, {"kod": "REF_121", "nazev": "Oddělení plánování", "utvar": "Oddělení plánování"}, {"kod": "REF_122", "nazev": "Oddělení plánování", "utvar": "Oddělení plánování"}, {"kod": "REF_120", "nazev": "Oddělení plánování", "utvar": "Oddělení plánování"}, {"kod": "REF_119", "nazev": "Oddělení plánování", "utvar": "Oddělení plánování"}, {"kod": "VED_03", "nazev": "Oddělení pražských městských drah", "utvar": "Oddělení pražských městských drah"}, {"kod": "REF_030", "nazev": "Oddělení pražských městských drah", "utvar": "Oddělení pražských městských drah"}, {"kod": "REF_093", "nazev": "Oddělení pražských městských drah", "utvar": "Oddělení pražských městských drah"}, {"kod": "REF_031", "nazev": "Oddělení pražských městských drah", "utvar": "Oddělení pražských městských drah"}, {"kod": "VED_20", "nazev": "Oddělení provozních činností a digitalizace", "utvar": "Oddělení provozních činností a digitalizace"}, {"kod": "REF_123", "nazev": "Oddělení provozních činností a digitalizace", "utvar": "Oddělení provozních činností a digitalizace"}, {"kod": "REF_124", "nazev": "Oddělení provozních činností a digitalizace", "utvar": "Oddělení provozních činností a digitalizace"}, {"kod": "REF_125", "nazev": "Oddělení provozních činností a digitalizace", "utvar": "Oddělení provozních činností a digitalizace"}, {"kod": "VED_32", "nazev": "Oddělení provozu digitálních služeb", "utvar": "Oddělení provozu digitálních služeb"}, {"kod": "REF_194", "nazev": "Oddělení provozu digitálních služeb", "utvar": "Oddělení provozu digitálních služeb"}, {"kod": "REF_193", "nazev": "Oddělení provozu digitálních služeb", "utvar": "Oddělení provozu digitálních služeb"}, {"kod": "VED_22", "nazev": "Oddělení právní", "utvar": "Oddělení právní"}, {"kod": "REF_135", "nazev": "Oddělení právní", "utvar": "Oddělení právní"}, {"kod": "REF_136", "nazev": "Oddělení právní", "utvar": "Oddělení právní"}, {"kod": "REF_137", "nazev": "Oddělení právní", "utvar": "Oddělení právní"}, {"kod": "REF_132", "nazev": "Oddělení právní", "utvar": "Oddělení právní"}, {"kod": "REF_133", "nazev": "Oddělení právní", "utvar": "Oddělení právní"}, {"kod": "REF_134", "nazev": "Oddělení právní", "utvar": "Oddělení právní"}, {"kod": "VED_15", "nazev": "Oddělení průmyslových a těžebních staveb", "utvar": "Oddělení průmyslových a těžebních staveb"}, {"kod": "REF_044", "nazev": "Oddělení průmyslových a těžebních staveb", "utvar": "Oddělení průmyslových a těžebních staveb"}, {"kod": "REF_049", "nazev": "Oddělení průmyslových a těžebních staveb", "utvar": "Oddělení průmyslových a těžebních staveb"}, {"kod": "REF_046", "nazev": "Oddělení průmyslových a těžebních staveb", "utvar": "Oddělení průmyslových a těžebních staveb"}, {"kod": "VED_25", "nazev": "Oddělení realizace", "utvar": "Oddělení realizace"}, {"kod": "REF_151", "nazev": "Oddělení realizace", "utvar": "Oddělení realizace"}, {"kod": "REF_152", "nazev": "Oddělení realizace", "utvar": "Oddělení realizace"}, {"kod": "REF_153", "nazev": "Oddělení realizace", "utvar": "Oddělení realizace"}, {"kod": "VED_04", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_021", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_023", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_024", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_095", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_020", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_099", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_022", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_106", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "SEC_04", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "REF_019", "nazev": "Oddělení staveb drah Olomouc", "utvar": "Oddělení staveb drah Olomouc"}, {"kod": "VED_05", "nazev": "Oddělení staveb drah Plzeň", "utvar": "Oddělení staveb drah Plzeň"}, {"kod": "REF_025", "nazev": "Oddělení staveb drah Plzeň", "utvar": "Oddělení staveb drah Plzeň"}, {"kod": "REF_027", "nazev": "Oddělení staveb drah Plzeň", "utvar": "Oddělení staveb drah Plzeň"}, {"kod": "REF_028", "nazev": "Oddělení staveb drah Plzeň", "utvar": "Oddělení staveb drah Plzeň"}, {"kod": "REF_029", "nazev": "Oddělení staveb drah Plzeň", "utvar": "Oddělení staveb drah Plzeň"}, {"kod": "SEC_08", "nazev": "Oddělení staveb drah Plzeň", "utvar": "Oddělení staveb drah Plzeň"}, {"kod": "REF_026", "nazev": "Oddělení staveb drah Plzeň", "utvar": "Oddělení staveb drah Plzeň"}, {"kod": "VED_06", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_092", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_015", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_018", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_016", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_017", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_014", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_041", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "REF_090", "nazev": "Oddělení staveb drah Praha", "utvar": "Oddělení staveb drah Praha"}, {"kod": "VED_10", "nazev": "Oddělení staveb obnovitelných zdrojů energie", "utvar": "Oddělení staveb obnovitelných zdrojů energie"}, {"kod": "REF_053", "nazev": "Oddělení staveb obnovitelných zdrojů energie", "utvar": "Oddělení staveb obnovitelných zdrojů energie"}, {"kod": "REF_054", "nazev": "Oddělení staveb obnovitelných zdrojů energie", "utvar": "Oddělení staveb obnovitelných zdrojů energie"}, {"kod": "REF_104", "nazev": "Oddělení staveb obnovitelných zdrojů energie", "utvar": "Oddělení staveb obnovitelných zdrojů energie"}, {"kod": "REF_057", "nazev": "Oddělení staveb obnovitelných zdrojů energie", "utvar": "Oddělení staveb obnovitelných zdrojů energie"}, {"kod": "REF_055", "nazev": "Oddělení staveb obnovitelných zdrojů energie", "utvar": "Oddělení staveb obnovitelných zdrojů energie"}, {"kod": "VED_34", "nazev": "Oddělení staveb pro bydlení Olomouc", "utvar": "Oddělení staveb pro bydlení Olomouc"}, {"kod": "VED_33", "nazev": "Oddělení staveb pro bydlení Plzeň/České Budějovice", "utvar": "Oddělení staveb pro bydlení Plzeň/České Budějovice"}, {"kod": "VED_40", "nazev": "Oddělení staveb pro bydlení Praha", "utvar": "Oddělení staveb pro bydlení Praha"}, {"kod": "VED_09", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "REF_056", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "REF_110", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "REF_045", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "REF_048", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "REF_040", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "REF_051", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "REF_050", "nazev": "Oddělení staveb výroben energie", "utvar": "Oddělení staveb výroben energie"}, {"kod": "Prevod_spisu", "nazev": "Prevod Spisu", "utvar": "Oddělení staveb výroben energie"}, {"kod": "VED_24", "nazev": "Oddělení technické", "utvar": "Oddělení technické"}, {"kod": "REF_145", "nazev": "Oddělení technické", "utvar": "Oddělení technické"}, {"kod": "REF_141", "nazev": "Oddělení technické", "utvar": "Oddělení technické"}, {"kod": "REF_142", "nazev": "Oddělení technické", "utvar": "Oddělení technické"}, {"kod": "REF_143", "nazev": "Oddělení technické", "utvar": "Oddělení technické"}, {"kod": "REF_144", "nazev": "Oddělení technické", "utvar": "Oddělení technické"}, {"kod": "VED_37", "nazev": "Oddělení transformace území 1", "utvar": "Oddělení transformace území 1"}, {"kod": "VED_38", "nazev": "Oddělení transformace území 2", "utvar": "Oddělení transformace území 2"}, {"kod": "VED_39", "nazev": "Oddělení transformace území 3", "utvar": "Oddělení transformace území 3"}, {"kod": "VED_41", "nazev": "Oddělení transformace území 4", "utvar": "Oddělení transformace území 4"}, {"kod": "VED_28", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_175", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_168", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_165", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_169", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_171", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_170", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_172", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_167", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_164", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_166", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_173", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_174", "nazev": "Oddělení územního rozvoje", "utvar": "Oddělení územního rozvoje"}, {"kod": "REF_083", "nazev": "Podatelna, Výpravna", "utvar": "Podatelna, Výpravna"}, {"kod": "REF_088", "nazev": "Samostatné oddělení personální, ekonomické a provozní", "utvar": "Podatelna, Výpravna"}, {"kod": "REF_082", "nazev": "Samostatné oddělení personální, ekonomické a provozní", "utvar": "Podatelna, Výpravna"}, {"kod": "REF_086", "nazev": "Výpravna,Podatelna", "utvar": "Podatelna, Výpravna"}, {"kod": "VED_07", "nazev": "Samostatné oddělení civilních leteckých staveb", "utvar": "Samostatné oddělení civilních leteckých staveb"}, {"kod": "REF_035", "nazev": "Samostatné oddělení civilních leteckých staveb", "utvar": "Samostatné oddělení civilních leteckých staveb"}, {"kod": "REF_036", "nazev": "Samostatné oddělení civilních leteckých staveb", "utvar": "Samostatné oddělení civilních leteckých staveb"}, {"kod": "REF_037", "nazev": "Samostatné oddělení civilních leteckých staveb", "utvar": "Samostatné oddělení civilních leteckých staveb"}, {"kod": "VED_14", "nazev": "Samostatné oddělení ekonomické a provozní", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "REF_087", "nazev": "Samostatné oddělení ekonomické a provozní", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "REF_105", "nazev": "Samostatné oddělení ekonomické a provozní", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "REF_097", "nazev": "Samostatné oddělení ekonomické a provozní", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "REF_094", "nazev": "Samostatné oddělení ekonomické a provozní", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "REF_081", "nazev": "Samostatné oddělení ekonomické a provozní", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "REF_075", "nazev": "Samostatné oddělení ekonomické a provozní", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "REF_85_Smlouvy", "nazev": "Samostatné oddělení ekonomické a provozní - Smlouvy", "utvar": "Samostatné oddělení ekonomické a provozní"}, {"kod": "VED_13", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "REF_070", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "REF_071", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "REF_072", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "REF_073", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "REF_074", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "REF_101", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "REF_069", "nazev": "Samostatné oddělení ochrany veřejného zdraví", "utvar": "Samostatné oddělení ochrany veřejného zdraví"}, {"kod": "VED_17", "nazev": "Samostatné oddělení odvolacích řízení - dopravní stavby", "utvar": "Samostatné oddělení odvolacích řízení - dopravní stavby"}, {"kod": "REF_113", "nazev": "Samostatné oddělení odvolacích řízení - dopravní stavby", "utvar": "Samostatné oddělení odvolacích řízení - dopravní stavby"}, {"kod": "REF_112", "nazev": "Samostatné oddělení odvolacích řízení - dopravní stavby", "utvar": "Samostatné oddělení odvolacích řízení - dopravní stavby"}, {"kod": "REF_114", "nazev": "Samostatné oddělení odvolacích řízení - dopravní stavby", "utvar": "Samostatné oddělení odvolacích řízení - dopravní stavby"}, {"kod": "VED_18", "nazev": "Samostatné oddělení odvolacích řízení - energetické stavby", "utvar": "Samostatné oddělení odvolacích řízení - energetické stavby"}, {"kod": "REF_116", "nazev": "Samostatné oddělení odvolacích řízení - energetické stavby", "utvar": "Samostatné oddělení odvolacích řízení - energetické stavby"}, {"kod": "REF_117", "nazev": "Samostatné oddělení odvolacích řízení - energetické stavby", "utvar": "Samostatné oddělení odvolacích řízení - energetické stavby"}, {"kod": "REF_115", "nazev": "Samostatné oddělení odvolacích řízení - energetické stavby", "utvar": "Samostatné oddělení odvolacích řízení - energetické stavby"}, {"kod": "VED_36", "nazev": "Samostatné oddělení právní", "utvar": "Samostatné oddělení právní"}, {"kod": "VED_01", "nazev": "Samostatné oddělení staveb pozemních komunikací I", "utvar": "Samostatné oddělení staveb pozemních komunikací I"}, {"kod": "REF_002", "nazev": "Samostatné oddělení staveb pozemních komunikací I", "utvar": "Samostatné oddělení staveb pozemních komunikací I"}, {"kod": "REF_004", "nazev": "Samostatné oddělení staveb pozemních komunikací I", "utvar": "Samostatné oddělení staveb pozemních komunikací I"}, {"kod": "REF_005", "nazev": "Samostatné oddělení staveb pozemních komunikací I", "utvar": "Samostatné oddělení staveb pozemních komunikací I"}, {"kod": "REF_007", "nazev": "Samostatné oddělení staveb pozemních komunikací I", "utvar": "Samostatné oddělení staveb pozemních komunikací I"}, {"kod": "REF_107", "nazev": "Samostatné oddělení staveb pozemních komunikací I", "utvar": "Samostatné oddělení staveb pozemních komunikací I"}, {"kod": "REF_003", "nazev": "Samostatné oddělení staveb pozemních komunikací I", "utvar": "Samostatné oddělení staveb pozemních komunikací I"}, {"kod": "VED_02", "nazev": "Samostatné oddělení staveb pozemních komunikací II.", "utvar": "Samostatné oddělení staveb pozemních komunikací II."}, {"kod": "REF_008", "nazev": "Samostatné oddělení staveb pozemních komunikací II.", "utvar": "Samostatné oddělení staveb pozemních komunikací II."}, {"kod": "REF_010", "nazev": "Samostatné oddělení staveb pozemních komunikací II.", "utvar": "Samostatné oddělení staveb pozemních komunikací II."}, {"kod": "REF_012", "nazev": "Samostatné oddělení staveb pozemních komunikací II.", "utvar": "Samostatné oddělení staveb pozemních komunikací II."}, {"kod": "REF_011", "nazev": "Samostatné oddělení staveb pozemních komunikací II.", "utvar": "Samostatné oddělení staveb pozemních komunikací II."}, {"kod": "REF_009", "nazev": "Samostatné oddělení staveb pozemních komunikací II.", "utvar": "Samostatné oddělení staveb pozemních komunikací II."}, {"kod": "VED_12", "nazev": "Samostatné oddělení vyvlastnění a právních činností Morava", "utvar": "Samostatné oddělení vyvlastnění a právních činností Morava"}, {"kod": "REF_067", "nazev": "Samostatné oddělení vyvlastnění a právních činností Morava", "utvar": "Samostatné oddělení vyvlastnění a právních činností Morava"}, {"kod": "REF_089", "nazev": "Samostatné oddělení vyvlastnění a právních činností Morava", "utvar": "Samostatné oddělení vyvlastnění a právních činností Morava"}, {"kod": "REF_108", "nazev": "Samostatné oddělení vyvlastnění a právních činností Morava", "utvar": "Samostatné oddělení vyvlastnění a právních činností Morava"}, {"kod": "REF_065", "nazev": "Samostatné oddělení vyvlastnění a právních činností Morava", "utvar": "Samostatné oddělení vyvlastnění a právních činností Morava"}, {"kod": "VED_11", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_061", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_059", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_060", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_062", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_063", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_064", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_100", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_102", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "REF_058", "nazev": "Samostatné oddělení vyvlastnění a právních činností Čechy", "utvar": "Samostatné oddělení vyvlastnění a právních činností Čechy"}, {"kod": "VED_16", "nazev": "Samostatné oddělení personální", "utvar": "Samostatrné oddělení personální"}, {"kod": "REF_079", "nazev": "Samostatné oddělení personální", "utvar": "Samostatrné oddělení personální"}, {"kod": "REF_080", "nazev": "Samostatné oddělení personální", "utvar": "Samostatrné oddělení personální"}, {"kod": "REF_084", "nazev": "Samostatné oddělení personální", "utvar": "Samostatrné oddělení personální"}, {"kod": "REF_013", "nazev": "Samostatné oddělení personální", "utvar": "Samostatrné oddělení personální"}, {"kod": "REF_196", "nazev": "Samostatné oddělení personální", "utvar": "Samostatrné oddělení personální"}, {"kod": "MP_01", "nazev": "Sekce 1. místopředsedy", "utvar": "Sekce 1. místopředsedy"}, {"kod": "VRS_06", "nazev": "Sekce metodická, legislativní a ochrany veřejných zájmů", "utvar": "Sekce metodická, legislativní a ochrany veřejných zájmů"}, {"kod": "RED_02", "nazev": "Sekce vyhrazených staveb", "utvar": "Sekce vyhrazených staveb"}, {"kod": "SEC_09", "nazev": "Sekce vyhrazených staveb", "utvar": "Sekce vyhrazených staveb"}];
+
+const S = {                       // stav aplikace
+  plan: PLAN_VESTAVENY,
+  fm: FM_VESTAVENA,               // [{kod, nazev, utvar, osoba}]
+  fmRadky: null, fmHlavicka: null,
+  soubory: new Map(),             // jméno → File
+  spisy: new Map(), dokumenty: new Map(), komponenty: new Map(),
+  rozhodnutiZnak: new Map(),      // znacka spisu → kód
+  rozhodnutiVlastnik: new Map(),  // zdrojový vlastník → kód FM
+  vychozi: "4.2",
+  vystup: null,
+};
+
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const el = id => document.getElementById(id);
+const polozkyPlanu = () => S.plan.filter(p => !p.skupina);
+
+function stav(kde, text, trida = "") {
+  const d = el(kde); d.textContent = text; d.className = "stav " + trida;
+}
+
+/* ================================================================ číselníky */
+
+function ctiCsv(text) {
+  const odd = (text.split("\n")[0].match(/;/g) || []).length >=
+    (text.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
+  return text.replace(/^﻿/, "").split(/\r?\n/).filter(r => r.trim())
+    .map(r => {
+      const bunky = []; let b = "", v = false;
+      for (let i = 0; i < r.length; i++) {
+        const z = r[i];
+        if (z === '"') { if (v && r[i + 1] === '"') { b += '"'; i++; } else v = !v; }
+        else if (z === odd && !v) { bunky.push(b); b = ""; }
+        else b += z;
+      }
+      bunky.push(b); return bunky;
+    });
+}
+
+el("tlPlan").onclick = () => el("vPlan").click();
+el("vPlan").onchange = async e => {
+  const r = ctiCsv(await e.target.files[0].text());
+  const h = r[0].map(x => x.toLowerCase());
+  const iK = h.findIndex(x => x.includes("kód") || x.includes("kod"));
+  const iN = h.findIndex(x => x.includes("název") || x.includes("nazev"));
+  const iU = h.findIndex(x => x.includes("určena") || x.includes("urcena"));
+  if (iK < 0 || iN < 0) { stav("s1", "V CSV nejsou sloupce Kód a Název.", "chyba"); return; }
+  S.plan = r.slice(1).filter(x => x[iK]).map(x => ({
+    kod: x[iK].trim(), nazev: x[iN].trim(),
+    skupina: iU >= 0 && x[iU].includes("kupina") && !x[iU].includes("okument"),
+  }));
+  naplnPlan(); ohlasCiselniky();
+};
+
+const NSORG = "http://i.cz/espis/org_struktura/v_01_00";
+
+/** Funkční místa z exportu OrgAdminu. Útvar je navázaný vazbou ZARAZENO,
+    obsazující pracovník vazbou VYKONAVA — obojí se použije jako popisek,
+    aby se v několika stovkách míst dalo vybírat podle člověka i útvaru. */
+function ctiOrgAdmin(doc) {
+  const txtE = (e, j) => {
+    const d = [...e.children].find(x => x.localName === j);
+    return d ? (d.textContent || "").trim() : "";
+  };
+  const g = j => [...doc.getElementsByTagNameNS(NSORG, j)];
+  const utvary = new Map(g("org_jednotka").map(o =>
+    [o.getAttribute("id"), txtE(o, "nazev")]));
+  const lide = new Map(g("pracovnik").map(p =>
+    [p.getAttribute("id"), `${txtE(p, "jmeno")} ${txtE(p, "prijmeni")}`.trim()]));
+  const fmUtvar = new Map(), fmOsoba = new Map();
+  for (const z of g("zarazeni")) {
+    const fm = z.getAttribute("fm_id");
+    if (!fm) continue;
+    if (z.getAttribute("vazba") === "ZARAZENO" && z.getAttribute("oj_id"))
+      fmUtvar.set(fm, utvary.get(z.getAttribute("oj_id")) || "");
+    if (z.getAttribute("vazba") === "VYKONAVA" && z.getAttribute("pracovnik_id"))
+      fmOsoba.set(fm, lide.get(z.getAttribute("pracovnik_id")) || "");
+  }
+  return g("funkcni_misto").map(f => ({
+    kod: txtE(f, "kod") || f.getAttribute("id"),
+    nazev: txtE(f, "nazev"),
+    utvar: fmUtvar.get(f.getAttribute("id")) || "",
+    osoba: fmOsoba.get(f.getAttribute("id")) || "",
+  })).sort((a, b) => (a.utvar || "\uffff").localeCompare(b.utvar, "cs")
+    || a.nazev.localeCompare(b.nazev, "cs"));
+}
+
+el("tlFM").onclick = () => el("vFM").click();
+el("vFM").onchange = async e => {
+  const f = e.target.files[0];
+  const text = await f.text();
+  if (/\.xml$/i.test(f.name) || text.trimStart().startsWith("<")) {
+    const doc = new DOMParser().parseFromString(text, "application/xml");
+    if (doc.querySelector("parsererror")) {
+      stav("s1", "Soubor nejde přečíst jako XML.", "chyba"); return;
+    }
+    S.fm = ctiOrgAdmin(doc);
+    el("fmSloupce").hidden = true;
+    if (!S.fm.length) { stav("s1", "V exportu nejsou žádná funkční místa.", "chyba"); return; }
+    ohlasCiselniky();
+    if (!el("k3").hidden) kresliRozhodnuti();
+    return;
+  }
+  S.fmRadky = ctiCsv(text);
+  S.fmHlavicka = S.fmRadky[0];
+  const box = el("fmSloupce");
+  const opt = (i, v) => `<option value="${i}"${i === v ? " selected" : ""}>`
+    + esc(S.fmHlavicka[i] || `sloupec ${i + 1}`) + "</option>";
+  const tip = re => Math.max(0, S.fmHlavicka.findIndex(x => re.test(x.toLowerCase())));
+  box.hidden = false;
+  box.innerHTML =
+    `<span style="font-size:12.5px;color:var(--sl)">kód funkčního místa</span>
+     <select id="fmKod">${S.fmHlavicka.map((_, i) => opt(i, tip(/kód|kod|id|zkratk/))).join("")}</select>
+     <span style="font-size:12.5px;color:var(--sl)">název</span>
+     <select id="fmNazev">${S.fmHlavicka.map((_, i) => opt(i, tip(/název|nazev|jméno|jmeno|popis/))).join("")}</select>`;
+  const prerovnej = () => {
+    const a = +el("fmKod").value, b = +el("fmNazev").value;
+    S.fm = S.fmRadky.slice(1).filter(r => r[a] && r[a].trim())
+      .map(r => ({ kod: r[a].trim(), nazev: (r[b] || "").trim() }));
+    ohlasCiselniky(); if (!el("k3").hidden) kresliRozhodnuti();
+  };
+  el("fmKod").onchange = prerovnej; el("fmNazev").onchange = prerovnej;
+  prerovnej();
+};
+
+function ohlasCiselniky() {
+  const hotovo = S.fm.length > 0 && polozkyPlanu().length > 0;
+  el("k1").classList.toggle("hotovo", hotovo);
+  stav("s1", `spisový plán: ${polozkyPlanu().length} položek · `
+    + `funkční místa: ${S.fm.length}`,
+    hotovo ? "ok" : "");
+}
+
+function naplnPlan() {
+  el("vychoziZnak").innerHTML = polozkyPlanu().map(p =>
+    `<option value="${esc(p.kod)}"${p.kod === S.vychozi ? " selected" : ""}>`
+    + `${esc(p.kod)} — ${esc(p.nazev)}</option>`).join("");
+}
+
+/* ============================================================ čtení dávky */
+
+const OKRAJ = 65536;
+
+/** XML bez base64 obsahu — zahodí řádky uvnitř dmEncodedContent. */
+async function bezObsahu(file) {
+  if (file.size <= 4 << 20) {
+    const t = await file.text();
+    return t.replace(/(<\w+:dmEncodedContent>)[\s\S]*?(<\/\w+:dmEncodedContent>)/g, "$1$2");
+  }
+  const CHUNK = 4 << 20;
+  let out = "", uvnitr = false, prekryv = "";
+  for (let off = 0; off < file.size; off += CHUNK) {
+    const kus = prekryv + await file.slice(off, Math.min(off + CHUNK, file.size)).text();
+    prekryv = kus.slice(-40);
+    let t = kus.slice(0, Math.max(0, kus.length - 40));
+    while (t) {
+      if (!uvnitr) {
+        const i = t.indexOf("dmEncodedContent");
+        if (i < 0) { out += t; break; }
+        const konec = t.indexOf(">", i);
+        if (konec < 0) { out += t; break; }
+        out += t.slice(0, konec + 1); t = t.slice(konec + 1); uvnitr = true;
+      } else {
+        const i = t.indexOf("dmEncodedContent");
+        if (i < 0) break;
+        const zacatek = t.lastIndexOf("<", i);
+        t = t.slice(zacatek < 0 ? i : zacatek); uvnitr = false;
+        const konec = t.indexOf(">");
+        if (konec < 0) break;
+        out += t.slice(0, konec + 1); t = t.slice(konec + 1);
+      }
+    }
+  }
+  return out + (uvnitr ? "" : prekryv);
+}
+
+function dite(e, j) { if (!e) return null; for (const d of e.children) if (d.localName === j) return d; return null; }
+function txt(e, ...c) { let k = e; for (const j of c) { k = dite(k, j); if (!k) return ""; } return (k.textContent || "").trim(); }
+function vse(e, j) { return e ? [...e.getElementsByTagNameNS(NS, j)] : []; }
+
+el("tlDavka").onclick = () => el("vDavka").click();
+el("vDavka").onchange = async e => {
+  const xml = [...e.target.files].filter(f => /\.xml$/i.test(f.name));
+  if (!xml.length) { stav("s2", "Ve složce nejsou žádné XML soubory.", "chyba"); return; }
+  S.soubory = new Map(xml.map(f => [f.name, f]));
+  S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+
+  for (let i = 0; i < xml.length; i++) {
+    if (i % 20 === 0) {
+      stav("s2", `čtu ${i + 1} z ${xml.length} souborů…`);
+      await new Promise(r => setTimeout(r));
+    }
+    const f = xml[i];
+    let doc;
+    try { doc = new DOMParser().parseFromString(await bezObsahu(f), "application/xml"); }
+    catch { continue; }
+    if (doc.querySelector("parsererror")) continue;
+    const k = doc.documentElement;
+    for (const p of vse(k, "ProfilSpisu")) {
+      const id = txt(p, "Identifikator", "HodnotaID");
+      if (id) S.spisy.set(id, { id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka") });
+    }
+    for (const p of vse(k, "ProfilDokumentu")) {
+      const id = txt(p, "Identifikator", "HodnotaID");
+      if (id) S.dokumenty.set(id, {
+        id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka"),
+        cj: txt(p, "CisloJednaci"), vlastnik: txt(p, "VlastniKdo"),
+      });
+    }
+    for (const u of vse(k, "SouborZalozeni")) {
+      const s = [...u.getElementsByTagNameNS(NS, "Soubor")][0]
+        || [...u.getElementsByTagNameNS(NS, "SouborOdkaz")][0];
+      if (!s) continue;
+      let id = txt(s, "Identifikator", "HodnotaID");
+      if (!id) { const c = f.name.replace(/\.xml$/i, "").split("."); if (c.length >= 3) id = c[c.length - 1].replace(/^MDCR/, ""); }
+      if (!id) continue;
+      const pu = [...u.getElementsByTagName("*")].find(x => x.localName === "Puvod");
+      S.komponenty.set(id, {
+        id, soubor: f.name, nazev: s.getAttribute("dmFileDescr") || "",
+        mime: s.getAttribute("dmMimeType") || "",
+        metatyp: s.getAttribute("dmFileMetaType") || "main",
+        puvod: pu ? (pu.textContent || "").trim() : "Digitalni",
+      });
+    }
+  }
+  stav("s2", `${xml.length} souborů · ${S.spisy.size} spisů · `
+    + `${S.dokumenty.size} dokumentů · ${S.komponenty.size} komponent`, "ok");
+  el("k2").classList.add("hotovo");
+  el("k3").hidden = false; el("k4").hidden = false;
+  kresliRozhodnuti();
+};
+
+/* ============================================================= rozhodnutí */
+
+/** Dokumenty spisu v pořadí, v jakém je čeká člověk: podle pořadového čísla
+    v čísle jednacím číselně (/2 před /10, ne naopak), při shodě podle vzniku.
+    Textové řazení by dalo /1, /10, /11, /2 — a to pořadí by se propsalo
+    i do PoradiVeSpisu a PodaciDenikPoradi. */
+function cisloCJ(cj) {
+  const m = /(\d+)\s*$/.exec(cj || "");
+  return m ? +m[1] : Number.MAX_SAFE_INTEGER;
+}
+function detiSpisu(s) {
+  return [...S.dokumenty.values()].filter(d => d.znacka === s.znacka)
+    .sort((a, b) => cisloCJ(a.cj) - cisloCJ(b.cj)
+      || txt(a.prvek, "DatumCasVytvoreni").localeCompare(txt(b.prvek, "DatumCasVytvoreni"))
+      || a.cj.localeCompare(b.cj, "cs"));
+}
+
+function kresliRozhodnuti() {
+  S.vychozi = el("vychoziZnak").value || S.vychozi;
+  const opt = (vybrany) => polozkyPlanu().map(p =>
+    `<option value="${esc(p.kod)}"${p.kod === vybrany ? " selected" : ""}>`
+    + `${esc(p.kod)} — ${esc(p.nazev.slice(0, 70))}</option>`).join("");
+
+  el("tabSpisy").innerHTML =
+    "<tr><th>Spisová značka</th><th>Dokumentů</th><th>Zdrojový znak</th>"
+    + "<th>Věcná skupina v ÚRÚ</th></tr>"
+    + [...S.spisy.values()].map(s => {
+      const zdroj = txt(s.prvek, "VecnaSkupina", "SpisovyZnak");
+      const vyber = S.rozhodnutiZnak.get(s.znacka) || "";
+      return `<tr><td class="mono">${esc(s.znacka)}</td>`
+        + `<td>${detiSpisu(s).length}</td>`
+        + `<td class="mono">${esc(zdroj || "—")}</td>`
+        + `<td><select data-spis="${esc(s.znacka)}" class="znakSpisu">`
+        + `<option value="">výchozí (${esc(S.vychozi)})</option>${opt(vyber)}</select></td></tr>`;
+    }).join("");
+  el("tabSpisy").querySelectorAll(".znakSpisu").forEach(s => s.onchange = () => {
+    if (s.value) S.rozhodnutiZnak.set(s.dataset.spis, s.value);
+    else S.rozhodnutiZnak.delete(s.dataset.spis);
+  });
+
+  const vlastnici = [...new Set([...S.dokumenty.values()].map(d => d.vlastnik)
+    .concat([...S.spisy.values()].map(s => txt(s.prvek, "VlastniKdo"))).filter(Boolean))];
+  const fmOpt = v => {
+    let out = "", utvar = null;
+    for (const f of S.fm) {
+      if (f.utvar !== utvar) {
+        if (utvar !== null) out += "</optgroup>";
+        utvar = f.utvar;
+        out += `<optgroup label="${esc(utvar || "bez útvaru")}">`;
+      }
+      const popis = [f.nazev, f.osoba].filter(Boolean).join(" · ");
+      out += `<option value="${esc(f.kod)}"${f.kod === v ? " selected" : ""}>`
+        + `${esc(f.kod)}${popis ? " — " + esc(popis.slice(0, 70)) : ""}</option>`;
+    }
+    return out + (utvar !== null ? "</optgroup>" : "");
+  };
+  el("tabVlastnici").innerHTML =
+    "<tr><th>Vlastník ve zdrojové dávce</th><th>Objektů</th>"
+    + "<th>Funkční místo v ÚRÚ</th></tr>"
+    + (S.fm.length ? "" : '<tr><td colspan="3" style="color:var(--vr)">'
+      + "Nejdřív nahrajte funkční místa v kroku 1.</td></tr>")
+    + vlastnici.map(v => {
+      const kolik = [...S.dokumenty.values()].filter(d => d.vlastnik === v).length;
+      return `<tr><td class="mono">${esc(v)}</td><td>${kolik}</td>`
+        + `<td><select data-v="${esc(v)}" class="vlastnikFM"${S.fm.length ? "" : " disabled"}>`
+        + `<option value="">— vyberte —</option>${fmOpt(S.rozhodnutiVlastnik.get(v) || "")}`
+        + "</select></td></tr>";
+    }).join("");
+  el("tabVlastnici").querySelectorAll(".vlastnikFM").forEach(s => s.onchange = () => {
+    if (s.value) S.rozhodnutiVlastnik.set(s.dataset.v, s.value);
+    else S.rozhodnutiVlastnik.delete(s.dataset.v);
+    overRozhodnuti();
+  });
+  overRozhodnuti();
+}
+
+function overRozhodnuti() {
+  const vlastnici = [...el("tabVlastnici").querySelectorAll(".vlastnikFM")];
+  const chybi = vlastnici.filter(s => !s.value).length;
+  el("tlZapis").disabled = chybi > 0 || !S.spisy.size;
+  stav("s3", chybi
+    ? `${chybi} vlastník${chybi > 1 ? "ů" : ""} bez přiřazeného funkčního místa — `
+    + "bez nich nelze dávku zapsat"
+    : "všechna rozhodnutí jsou doplněná", chybi ? "chyba" : "ok");
+  el("k3").classList.toggle("hotovo", chybi === 0);
+}
+
+el("vychoziZnak").onchange = () => kresliRozhodnuti();
+
+el("tlUlozRozh").onclick = () => {
+  const data = {
+    vychozi: S.vychozi,
+    znaky: Object.fromEntries(S.rozhodnutiZnak),
+    vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
+  };
+  stahni("rozhodnuti.json", JSON.stringify(data, null, 2), "application/json");
+};
+el("tlNactiRozh").onclick = () => el("vRozh").click();
+el("vRozh").onchange = async e => {
+  try {
+    const d = JSON.parse(await e.target.files[0].text());
+    S.vychozi = d.vychozi || S.vychozi;
+    S.rozhodnutiZnak = new Map(Object.entries(d.znaky || {}));
+    S.rozhodnutiVlastnik = new Map(Object.entries(d.vlastnici || {}));
+    naplnPlan(); kresliRozhodnuti();
+  } catch { stav("s3", "Soubor s rozhodnutími nejde přečíst.", "chyba"); }
+};
+
+function stahni(jmeno, obsah, typ) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([obsah], { type: typ }));
+  a.download = jmeno; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ============================================================= transformace */
+
+const VYRIZENI_ZPUSOB = "zaznamemNaDokumentu";
+const VYRIZENI_DATUM = "2025-12-31T23:59:59.000+01:00";
+const CAS_DORUCENI = "00:00:00.000+01:00";
+const PODACI_DENIK = "PODACI_DENIK";
+/* Autorizace událostí nese okamžik, kdy dávka vznikla — tedy teď. */
+const EXPORT_KDY = (() => {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  const o = -d.getTimezoneOffset(), z = o >= 0 ? "+" : "-";
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+    + `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.000`
+    + `${z}${p(Math.floor(Math.abs(o) / 60))}:${p(Math.abs(o) % 60)}`;
+})();
+const SPISOVY_PLAN = "SP2027_URU";
+const ZPUSOB_VEDENI = "Priorace";
+
+let protokol = [];
+const zapisProt = (spis, objekt, pole, akce, puv, nova, smys = false) =>
+  protokol.push([spis, objekt, pole, akce, puv, nova, smys ? "ANO" : ""]);
+
+function oSekunduPozdeji(vytvoreno) {
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:)(\d{2})(.*)$/.exec(vytvoreno || "");
+  if (!m) return VYRIZENI_DATUM;
+  return m[1] + String(Math.min(59, +m[2] + 1)).padStart(2, "0") + m[3];
+}
+
+/** Datum vyřízení dokumentu.
+
+    Vyřízení nesmí předcházet doručení poslední vypravené zásilky — dokument
+    odeslaný datovou schránkou a doručený za tři týdny nemůže být vyřízený
+    v okamžiku vzniku. Kde dokument zásilky má, odvodí se datum z nich a není
+    smyšlené. Kde je nemá (doručené dokumenty), zbývá okamžik vzniku. */
+function datumVyrizeni(d) {
+  const vytvoreno = txt(d.prvek, "DatumCasVytvoreni");
+  let nej = "";
+  for (const v of [...d.prvek.children].filter(c => c.localName === "Vypraveni")) {
+    const zi = dite(v, "ZasilkaInfo");
+    if (!zi) continue;
+    const den = (txt(zi, "DatumDoruceni") || txt(zi, "DatumVypraveni")).slice(0, 10);
+    if (den && den > nej) nej = den;
+  }
+  if (nej) {
+    const kand = nej + "T23:59:59.000+01:00";
+    if (kand > vytvoreno) return { datum: kand, odvozene: true };
+  }
+  return { datum: oSekunduPozdeji(vytvoreno), odvozene: false };
+}
+
+el("tlZapis").onclick = async () => {
+  let dir = null;
+  if (window.showDirectoryPicker) {
+    try {
+      dir = await window.showDirectoryPicker({ mode: "readwrite" });
+    } catch (e) {
+      // Uživatel výběr zrušil — ať to není tiché, jinak to vypadá rozbitě.
+      if (e && e.name === "AbortError") { stav("s4", "výběr složky zrušen"); return; }
+      dir = null;                                  // rozhraní odmítlo, jde se stahováním
+    }
+  }
+  S.vystup = dir;
+  S.hotoveSoubory = [];
+  el("soubory").hidden = true; el("soubory").innerHTML = "";
+  protokol = [];
+  el("bar4").hidden = false;
+  const spisy = [...S.spisy.values()];
+  let poradiDeniku = {};
+
+  for (let i = 0; i < spisy.length; i++) {
+    const s = spisy[i];
+    stav("s4", `zapisuji ${i + 1} z ${spisy.length}: ${s.znacka}…`);
+    el("barva4").style.width = (100 * i / spisy.length) + "%";
+    await new Promise(r => setTimeout(r));
+    const jmeno = s.znacka.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") + ".xml";
+    const zapis = await otevriZapis(dir, jmeno);
+    await zapisSpis(s, zapis, poradiDeniku);
+    await zapis.zavri();
+  }
+  const hlav = ["Spis", "Objekt", "Pole", "Akce", "Původní hodnota",
+    "Nová hodnota", "Smyšlená"];
+  const csv = "﻿" + [hlav, ...protokol].map(r =>
+    r.map(x => '"' + String(x ?? "").replace(/"/g, '""') + '"').join(";")).join("\n");
+  const zp = await otevriZapis(dir, "protokol.csv");
+  await zp.pis(csv); await zp.zavri();
+
+  el("barva4").style.width = "100%";
+  const smys = protokol.filter(r => r[6] === "ANO").length;
+  stav("s4", `hotovo — ${spisy.length} spisů, ${protokol.length} změn v protokolu, `
+    + `z toho ${smys} smyšlených hodnot`, "ok");
+  el("k4").classList.add("hotovo");
+  if (!dir) vypisSoubory();
+  el("k5").hidden = false;
+  await zkontrolujVystup(dir);
+};
+
+/** Zápis buď přímo do složky (Chrome), nebo do paměti a pak stažení. */
+async function otevriZapis(dir, jmeno) {
+  if (dir) {
+    const h = await dir.getFileHandle(jmeno, { create: true });
+    const w = await h.createWritable();
+    return { pis: t => w.write(t), zavri: () => w.close(), jmeno };
+  }
+  // Bez přístupu do složky se soubor drží jako blob a stahuje až na klik.
+  // Spustit pět stahování hned za sebou Chrome neunese a část zahodí.
+  const kusy = [];
+  return {
+    pis: async t => { kusy.push(t); },
+    zavri: async () => {
+      S.hotoveSoubory.push({ jmeno, blob: new Blob(kusy, { type: "application/xml" }) });
+    },
+    jmeno,
+  };
+}
+
+function vypisSoubory() {
+  const box = el("soubory");
+  if (!S.hotoveSoubory.length) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML =
+    `<div><span class="j"><strong>${S.hotoveSoubory.length} souborů k uložení`
+    + `</strong></span><button id="vse">Stáhnout vše</button></div>`
+    + S.hotoveSoubory.map((f, i) =>
+      `<div><span class="j">${esc(f.jmeno)}</span>`
+      + `<span class="v">${(f.blob.size / 1e6).toFixed(1)} MB</span>`
+      + `<button data-i="${i}">Stáhnout</button></div>`).join("");
+  const stahniJeden = (i, tl) => {
+    stahni(S.hotoveSoubory[i].jmeno, S.hotoveSoubory[i].blob, "application/xml");
+    tl.textContent = "Staženo"; tl.classList.add("hotovo");
+  };
+  box.querySelectorAll("button[data-i]").forEach(tl =>
+    tl.onclick = () => stahniJeden(+tl.dataset.i, tl));
+  el("vse").onclick = async e => {
+    e.target.disabled = true;
+    const tl = [...box.querySelectorAll("button[data-i]")];
+    for (let i = 0; i < tl.length; i++) {
+      stahniJeden(i, tl[i]);
+      await new Promise(r => setTimeout(r, 1200));   // jinak Chrome část zahodí
+    }
+    e.target.textContent = "Hotovo";
+  };
+}
+
+async function zapisSpis(s, zapis, poradiDeniku) {
+  const deti = detiSpisu(s);
+  const znak = S.rozhodnutiZnak.get(s.znacka) || S.vychozi;
+  const vlastnikSpisu = S.rozhodnutiVlastnik.get(txt(s.prvek, "VlastniKdo"))
+    || S.rozhodnutiVlastnik.get(deti[0]?.vlastnik) || "";
+
+  await zapis.pis('<?xml version="1.0" encoding="utf-8"?>\n'
+    + `<v:UdalostiRequest Zdroj="MIGRACE" Cil="URU" xmlns:v="${NS}">\n  <v:Udalosti>\n`);
+
+  // komponenty: z dokumentu i ze zásilek, bez duplicit
+  let udalost = 10;
+  for (const d of deti) {
+    // Metatyp patří odkazu, ne komponentě: zdroj rozlišuje main a enclosure
+    // a hlavní komponenta smí být u dokumentu nejvýše jedna.
+    d.komponenty = []; const videno = new Set(); let maMain = false;
+    const mista = [dite(d.prvek, "OdkazyNaSoubory"),
+    ...vse(d.prvek, "ZasilkaInfo").map(z => dite(z, "OdkazyNaSoubory"))];
+    for (const o of mista) {
+      if (!o) continue;
+      const zeZasilky = o !== mista[0];
+      for (const l of o.children) {
+        const id = txt(l, "Identifikator", "HodnotaID");
+        if (!id || videno.has(id) || !S.komponenty.has(id)) continue;
+        videno.add(id);
+        let mt = l.getAttribute("dmFileMetaType")
+          || (zeZasilky ? "dorucenka" : "enclosure");
+        if (mt === "main") {
+          if (maMain) {
+            zapisProt(s.znacka, d.cj || d.id, "dmFileMetaType", "opraveno",
+              "main", "enclosure");
+            mt = "enclosure";
+          } else maMain = true;
+        }
+        d.komponenty.push({ ...S.komponenty.get(id), metatyp: mt });
+      }
+    }
+    for (const k of d.komponenty) {
+      await zapisKomponentu(zapis, k, udalost, vlastnikSpisu); udalost += 10;
+    }
+  }
+  for (const d of deti) {
+    const rok = (txt(d.prvek, "DatumCasVytvoreni") || "2026").slice(0, 4);
+    poradiDeniku[rok] = (poradiDeniku[rok] || 0) + 1;
+    await zapisDokument(zapis, d, s.znacka, znak, vlastnikSpisu,
+      poradiDeniku[rok], rok, udalost); udalost += 10;
+  }
+  await zapisProfilSpisu(zapis, s, deti, znak, vlastnikSpisu, udalost);
+  await zapis.pis("  </v:Udalosti>\n</v:UdalostiRequest>\n");
+}
+
+async function zapisKomponentu(zapis, k, id, vlastnik) {
+  await zapis.pis(`    <v:SouborZalozeni UdalostId="${id}">\n`
+    + "      <v:ZalozeniSouboru>\n        <v:DoplnujiciData>\n"
+    + `          <icz:espisSouborExtensions xmlns:icz="${NSICZ}">\n`
+    + `            <icz:Puvod>${esc(k.puvod)}</icz:Puvod>\n`
+    + "          </icz:espisSouborExtensions>\n        </v:DoplnujiciData>\n"
+    + `        <v:Soubor dmFileDescr="${esc(k.nazev)}" dmMimeType="${esc(k.mime)}">\n`
+    + "          <v:dmEncodedContent>\n");
+  await kopirujObsah(S.soubory.get(k.soubor), zapis, k.id);
+  await zapis.pis("          </v:dmEncodedContent>\n          <v:Identifikator>\n"
+    + `            <v:HodnotaID>${esc(k.id)}</v:HodnotaID>\n`
+    + "            <v:ZdrojID>MIGRACE</v:ZdrojID>\n          </v:Identifikator>\n"
+    + "        </v:Soubor>\n      </v:ZalozeniSouboru>\n      <v:Autorizace>\n"
+    + `        <v:provedlKdo>${esc(vlastnik)}</v:provedlKdo>\n`
+    + `        <v:provedlKdy>${EXPORT_KDY}</v:provedlKdy>\n`
+    + "      </v:Autorizace>\n    </v:SouborZalozeni>\n");
+}
+
+/** Přenese base64 obsah ze zdrojového souboru po kusech. */
+async function kopirujObsah(file, zapis) {
+  if (!file) return;
+  const CHUNK = 8 << 20;
+  let uvnitr = false, prekryv = "";
+  for (let off = 0; off < file.size; off += CHUNK) {
+    const kus = prekryv + await file.slice(off, Math.min(off + CHUNK, file.size)).text();
+    const posledni = off + CHUNK >= file.size;
+    prekryv = posledni ? "" : kus.slice(-40);
+    let t = posledni ? kus : kus.slice(0, kus.length - 40);
+    if (!uvnitr) {
+      const i = t.indexOf("dmEncodedContent");
+      if (i < 0) continue;
+      const k = t.indexOf(">", i);
+      if (k < 0) continue;
+      t = t.slice(k + 1); uvnitr = true;
+    }
+    const i = t.indexOf("dmEncodedContent");
+    if (i >= 0) {
+      const z = t.lastIndexOf("<", i);
+      await zapis.pis(t.slice(0, z < 0 ? i : z));
+      return;
+    }
+    await zapis.pis(t);
+  }
+}
+
+async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udalost) {
+  const p = d.prvek, o = d.cj || d.id;
+  const vytvoreno = txt(p, "DatumCasVytvoreni");
+  const v = datumVyrizeni(d), vyrizeno = v.datum;
+  zapisProt(znacka, o, "VecnaSkupina", "doplněno", "", `${SPISOVY_PLAN}/${znak}`);
+  zapisProt(znacka, o, "PodaciDenik", "doplněno", "", PODACI_DENIK);
+  zapisProt(znacka, o, "PodaciDenikPoradi", "doplněno", "", String(poradi), true);
+  zapisProt(znacka, o, "VlastniKdo", "přemapováno", d.vlastnik, vlastnik);
+  if (!txt(p, "Vyrizeni", "DatumCasVyrizeni"))
+    zapisProt(znacka, o, "Vyrizeni",
+      v.odvozene ? "odvozeno z doručení zásilek" : "doplněno", "",
+      `${VYRIZENI_ZPUSOB} / ${vyrizeno}`, !v.odvozene);
+
+  await zapis.pis(`    <v:DokumentPostoupeni UdalostId="${udalost}">\n`
+    + "      <v:ProfilDokumentu>\n        <v:Identifikator>\n"
+    + `          <v:HodnotaID>${esc(d.id)}</v:HodnotaID>\n`
+    + "          <v:ZdrojID>MIGRACE</v:ZdrojID>\n        </v:Identifikator>\n"
+    + `        <v:Nazev>${esc(txt(p, "Nazev").slice(0, 100))}</v:Nazev>\n`
+    + `        <v:CisloJednaci>${esc(d.cj)}</v:CisloJednaci>\n`
+    + `        <v:SpisovaZnacka>${esc(znacka)}</v:SpisovaZnacka>\n`
+    + `        <v:PodaciDenikPoradi>${poradi}</v:PodaciDenikPoradi>\n`
+    + `        <v:PodaciDenikRok>${rok}</v:PodaciDenikRok>\n`
+    + `        <v:PodaciDenik>${PODACI_DENIK}</v:PodaciDenik>\n`
+    + `        <v:DatumCasVytvoreni>${esc(vytvoreno)}</v:DatumCasVytvoreni>\n`
+    + "        <v:VecnaSkupina>\n"
+    + `          <v:SpisovyPlan>${SPISOVY_PLAN}</v:SpisovyPlan>\n`
+    + `          <v:SpisovyZnak>${esc(znak)}</v:SpisovyZnak>\n`
+    + "        </v:VecnaSkupina>\n");
+  await zapisSubjekty(zapis, p, znacka, o);
+  for (const pole of ["PocetListu", "PocetPriloh", "PocetListuPriloh"]) {
+    const h = txt(p, pole);
+    if (h && h !== "0") zapisProt(znacka, o, pole, "vynulováno", h, "0");
+    await zapis.pis(`        <v:${pole}>0</v:${pole}>\n`);
+  }
+  await zapis.pis("        <v:DruhPriloh />\n        <v:DoplnujiciData>\n"
+    + `          <icz:espisProfilExtensions xmlns:icz="${NSICZ}">\n`
+    + "            <icz:FormaDokumentu>E</icz:FormaDokumentu>\n"
+    + `            <icz:VyridilKdo>${esc(vlastnik)}</icz:VyridilKdo>\n`
+    + "            <icz:SpsClass>OWN_DOCUMENT_DIGITAL</icz:SpsClass>\n"
+    + "          </icz:espisProfilExtensions>\n        </v:DoplnujiciData>\n");
+  await zapisZasilky(zapis, p, znacka, o);
+  await zapis.pis("        <v:OdkazyNaSoubory>\n"
+    + d.komponenty.map(k =>
+      `          <v:dmFileLink dmFileMetaType="${esc(k.metatyp)}"`
+      + ` dmFileDescr="${esc(k.nazev)}" dmFinalniVerze="A">\n`
+      + "            <v:Identifikator>\n"
+      + `              <v:HodnotaID>${esc(k.id)}</v:HodnotaID>\n`
+      + "              <v:ZdrojID>MIGRACE</v:ZdrojID>\n"
+      + "            </v:Identifikator>\n          </v:dmFileLink>\n").join("")
+    + "        </v:OdkazyNaSoubory>\n"
+    + `        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
+    + "        <v:StavDokumentu>vyrizen</v:StavDokumentu>\n        <v:Vyrizeni>\n"
+    + `          <v:ZpusobVyrizeni>${VYRIZENI_ZPUSOB}</v:ZpusobVyrizeni>\n`
+    + `          <v:DatumCasVyrizeni>${esc(vyrizeno)}</v:DatumCasVyrizeni>\n`
+    + "        </v:Vyrizeni>\n      </v:ProfilDokumentu>\n      <v:Autorizace>\n"
+    + `        <v:provedlKdo>${esc(vlastnik)}</v:provedlKdo>\n`
+    + `        <v:provedlKdy>${EXPORT_KDY}</v:provedlKdy>\n`
+    + "      </v:Autorizace>\n    </v:DokumentPostoupeni>\n");
+}
+
+async function zapisSubjekty(zapis, p, znacka, o) {
+  const videno = new Set(), vybrane = [];
+  for (const s of vse(p, "Subjekt")) {
+    const klic = ["TypSubjektu", "ObchodniNazev", "Jmeno", "Prijmeni", "IC"]
+      .map(x => txt(s, x)).join("|");
+    if (videno.has(klic)) {
+      zapisProt(znacka, o, "SouvisejiciSubjekty", "odebrána duplicita",
+        klic.split("|")[1] || klic.split("|").slice(2, 4).join(" ").trim(), "");
+      continue;
+    }
+    videno.add(klic); vybrane.push(s);
+  }
+  if (!vybrane.length) { await zapis.pis("        <v:SouvisejiciSubjekty />\n"); return; }
+  let out = "        <v:SouvisejiciSubjekty>\n";
+  for (const s of vybrane) {
+    const typ = txt(s, "TypSubjektu");
+    const kdo = txt(s, "ObchodniNazev")
+      || `${txt(s, "Jmeno")} ${txt(s, "Prijmeni")}`.trim();
+    out += `          <v:Subjekt>\n            <v:TypSubjektu>${esc(typ)}</v:TypSubjektu>\n`;
+    for (const pole of ["ObchodniNazev", "Jmeno", "Prijmeni", "IC"]) {
+      const h = txt(s, pole);
+      if (h) out += `            <v:${pole}>${esc(h)}</v:${pole}>\n`;
+    }
+    out += "            <v:Adresy>\n";
+    for (const a of vse(s, "AdresaPostovni")) {
+      let tA = txt(a, "TypAdresy");
+      if (typ === "Pravnicka" && tA === "TrvaleBydliste") {
+        zapisProt(znacka, o, "TypAdresy", "opraveno",
+          `${kdo}: TrvaleBydliste`, `${kdo}: Sidlo`);
+        tA = "Sidlo";
+      }
+      out += "              <v:AdresaPostovni>\n";
+      for (const pole of ["Obec", "Ulice", "PopisneCislo", "EvidencniCislo", "Psc", "Zeme"]) {
+        const h = txt(a, pole);
+        if (h) out += `                <v:${pole}>${esc(h)}</v:${pole}>\n`;
+      }
+      out += `                <v:TypAdresy>${esc(tA)}</v:TypAdresy>\n`
+        + "              </v:AdresaPostovni>\n";
+    }
+    for (const a of vse(s, "AdresaDS")) {
+      const i = txt(a, "IdDb");
+      if (i) out += `              <v:AdresaDS>\n                <v:IdDb>${esc(i)}</v:IdDb>\n`
+        + "              </v:AdresaDS>\n";
+    }
+    out += "            </v:Adresy>\n          </v:Subjekt>\n";
+  }
+  await zapis.pis(out + "        </v:SouvisejiciSubjekty>\n");
+}
+
+async function zapisZasilky(zapis, p, znacka, o) {
+  for (const smer of ["Doruceni", "Vypraveni"]) {
+    for (const v of [...p.children].filter(c => c.localName === smer)) {
+      const zi = dite(v, "ZasilkaInfo");
+      if (!zi) continue;
+      let zpusob = txt(zi, "ZpusobManipulaceId");
+      if (!zpusob) {
+        zpusob = "Posta";   // listinné vypravení, druh zásilky je doporučený dopis
+        zapisProt(znacka, o, "ZpusobManipulaceId", "doplněno", "", zpusob);
+      }
+      const dD = txt(zi, "DatumDoruceni"); let cD = txt(zi, "CasDoruceni");
+      let out = `        <v:${smer}>\n          <v:ZasilkaInfo>\n`
+        + `            <v:ZpusobManipulaceId>${esc(zpusob)}</v:ZpusobManipulaceId>\n`;
+      if (smer === "Doruceni") {
+        if (txt(zi, "StavZasilky"))
+          zapisProt(znacka, o, "StavZasilky", "odebráno", txt(zi, "StavZasilky"), "");
+        if (txt(zi, "DatumVypraveni"))
+          zapisProt(znacka, o, "DatumVypraveni", "odebráno", txt(zi, "DatumVypraveni"), "");
+        if (!cD) { cD = CAS_DORUCENI; zapisProt(znacka, o, "CasDoruceni", "doplněno", "", cD, true); }
+        out += `            <v:DatumDoruceni>${esc(dD.slice(0, 10))}</v:DatumDoruceni>\n`
+          + `            <v:CasDoruceni>${esc(cD)}</v:CasDoruceni>\n`;
+      } else {
+        out += `            <v:DatumVypraveni>${esc(txt(zi, "DatumVypraveni").slice(0, 10))}</v:DatumVypraveni>\n`
+          + `            <v:CasVypraveni>${esc(txt(zi, "CasVypraveni") || CAS_DORUCENI)}</v:CasVypraveni>\n`;
+        const st = txt(zi, "StavZasilky");
+        if (st) {
+          out += `            <v:StavZasilky>${esc(st)}</v:StavZasilky>\n`;
+          if (st === "doruceno") {
+            if (!cD) { cD = CAS_DORUCENI; zapisProt(znacka, o, "CasDoruceni", "doplněno", "", cD, true); }
+            out += `            <v:DatumDoruceni>${esc(dD.slice(0, 10))}</v:DatumDoruceni>\n`
+              + `            <v:CasDoruceni>${esc(cD)}</v:CasDoruceni>\n`;
+          }
+        }
+      }
+      const odk = dite(zi, "OdkazyNaSoubory");
+      if (odk && odk.children.length) {
+        out += "            <v:OdkazyNaSoubory>\n";
+        for (const l of odk.children)
+          out += `              <v:dmFileLink dmFileMetaType="${esc(l.getAttribute("dmFileMetaType") || "main")}"`
+            + ` dmFileDescr="${esc(l.getAttribute("dmFileDescr") || "")}" dmFinalniVerze="A">\n`
+            + "                <v:Identifikator>\n"
+            + `                  <v:HodnotaID>${esc(txt(l, "Identifikator", "HodnotaID"))}</v:HodnotaID>\n`
+            + "                  <v:ZdrojID>MIGRACE</v:ZdrojID>\n"
+            + "                </v:Identifikator>\n              </v:dmFileLink>\n";
+        out += "            </v:OdkazyNaSoubory>\n";
+      }
+      if (zpusob === "DatovaSchranka")
+        out += `            <v:dmID>${esc(txt(zi, "dmID"))}</v:dmID>\n`;
+      await zapis.pis(out + `          </v:ZasilkaInfo>\n        </v:${smer}>\n`);
+    }
+  }
+}
+
+async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
+  const p = s.prvek, puvZnak = txt(p, "VecnaSkupina", "SpisovyZnak");
+  zapisProt(s.znacka, s.znacka, "VecnaSkupina",
+    puvZnak ? "přemapováno" : "doplněno", puvZnak, `${SPISOVY_PLAN}/${znak}`);
+  zapisProt(s.znacka, s.znacka, "VlastniKdo", "přemapováno", txt(p, "VlastniKdo"), vlastnik);
+  if (txt(p, "PodaciDenik"))
+    zapisProt(s.znacka, s.znacka, "PodaciDenik", "odebráno", txt(p, "PodaciDenik"), "");
+
+  await zapis.pis(`    <v:SpisPostoupeni UdalostId="${udalost}">\n`
+    + "      <v:ProfilSpisu>\n        <v:Identifikator>\n"
+    + `          <v:HodnotaID>${esc(s.id)}</v:HodnotaID>\n`
+    + "          <v:ZdrojID>MIGRACE</v:ZdrojID>\n        </v:Identifikator>\n"
+    + `        <v:Nazev>${esc(txt(p, "Nazev").slice(0, 100))}</v:Nazev>\n`
+    + `        <v:SpisovaZnacka>${esc(s.znacka)}</v:SpisovaZnacka>\n`
+    + `        <v:DatumCasVytvoreni>${esc(txt(p, "DatumCasVytvoreni"))}</v:DatumCasVytvoreni>\n`
+    + "        <v:VecnaSkupina>\n"
+    + `          <v:SpisovyPlan>${SPISOVY_PLAN}</v:SpisovyPlan>\n`
+    + `          <v:SpisovyZnak>${esc(znak)}</v:SpisovyZnak>\n`
+    + "        </v:VecnaSkupina>\n        <v:SouvisejiciSubjekty />\n"
+    + `        <v:ZpusobVedeni>${ZPUSOB_VEDENI}</v:ZpusobVedeni>\n`
+    + "        <v:DoplnujiciData>\n"
+    + `          <icz:espisProfilExtensions xmlns:icz="${NSICZ}">\n`
+    + "            <icz:FormaDokumentu>E</icz:FormaDokumentu>\n"
+    + "            <icz:SpsClass>FILE_DIGITAL</icz:SpsClass>\n"
+    + "          </icz:espisProfilExtensions>\n        </v:DoplnujiciData>\n"
+    + "        <v:DokumentyVlozene>\n"
+    + deti.map((d, i) => "          <v:DokumentIdVlozeny>\n"
+      + "            <v:IdDokument>\n              <v:Identifikator>\n"
+      + `                <v:HodnotaID>${esc(d.id)}</v:HodnotaID>\n`
+      + "                <v:ZdrojID>MIGRACE</v:ZdrojID>\n"
+      + "              </v:Identifikator>\n            </v:IdDokument>\n"
+      + `            <v:PoradiVeSpisu>${i + 1}</v:PoradiVeSpisu>\n`
+      + "            <v:StavZarazeniDoSpisu>Vlozen</v:StavZarazeniDoSpisu>\n"
+      + "          </v:DokumentIdVlozeny>\n").join("")
+    + "        </v:DokumentyVlozene>\n"
+    + `        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
+    + "        <v:StavSpisu>nevyrizen</v:StavSpisu>\n      </v:ProfilSpisu>\n"
+    + "      <v:Autorizace>\n"
+    + `        <v:provedlKdo>${esc(vlastnik)}</v:provedlKdo>\n`
+    + `        <v:provedlKdy>${EXPORT_KDY}</v:provedlKdy>\n`
+    + "      </v:Autorizace>\n    </v:SpisPostoupeni>\n");
+}
+
+/* =============================================================== kontrola */
+
+async function zkontrolujVystup(dir) {
+  stav("s5", "kontroluji vyrobenou dávku…");
+  const soubory = [];
+  if (dir) {
+    for await (const [jmeno, h] of dir.entries())
+      if (/\.xml$/i.test(jmeno)) soubory.push(await h.getFile());
+  } else {
+    for (const f of S.hotoveSoubory)
+      if (/\.xml$/i.test(f.jmeno)) soubory.push(new File([f.blob], f.jmeno));
+  }
+  const nalezy = [];
+  for (const f of soubory) {
+    const doc = new DOMParser().parseFromString(await bezObsahu(f), "application/xml");
+    if (doc.querySelector("parsererror")) {
+      nalezy.push(`${f.name}: výsledný soubor není platné XML`); continue;
+    }
+    const k = doc.documentElement;
+    const spisy = vse(k, "ProfilSpisu"), dok = vse(k, "ProfilDokumentu");
+    const komp = new Set(vse(k, "SouborZalozeni").map(u => {
+      const s = [...u.getElementsByTagNameNS(NS, "Soubor")][0];
+      return s ? txt(s, "Identifikator", "HodnotaID") : "";
+    }).filter(Boolean));
+    if (spisy.length !== 1) nalezy.push(`${f.name}: souborů na spis má být jeden, je ${spisy.length}`);
+    for (const d of dok) {
+      const cj = txt(d, "CisloJednaci");
+      if (!txt(d, "VecnaSkupina", "SpisovyZnak")) nalezy.push(`${cj}: chybí věcná skupina`);
+      if (!txt(d, "VlastniKdo")) nalezy.push(`${cj}: chybí vlastník`);
+      if (txt(d, "StavDokumentu") === "vyrizen" && !txt(d, "Vyrizeni", "DatumCasVyrizeni"))
+        nalezy.push(`${cj}: vyřízený dokument bez data vyřízení`);
+      if (txt(d, "Vyrizeni", "DatumCasVyrizeni") < txt(d, "DatumCasVytvoreni"))
+        nalezy.push(`${cj}: vyřízení je starší než vznik`);
+      for (const l of vse(d, "dmFileLink")) {
+        const id = txt(l, "Identifikator", "HodnotaID");
+        if (id && !komp.has(id)) nalezy.push(`${cj}: komponenta ${id} není v souboru`);
+      }
+    }
+  }
+  if (!nalezy.length) {
+    stav("s5", `${soubory.length} souborů prošlo kontrolou bez nálezu — `
+      + "dávku lze předat ICZ", "ok");
+    el("k5").classList.add("hotovo");
+    el("nalezy").innerHTML = "";
+  } else {
+    stav("s5", `${nalezy.length} nálezů`, "chyba");
+    el("nalezy").innerHTML = '<ul style="margin:0;padding-left:18px;font-size:13px">'
+      + [...new Set(nalezy)].slice(0, 60).map(x => `<li>${esc(x)}</li>`).join("") + "</ul>";
+  }
+}
+
+/* ============================================== kontrola proti referenci */
+/* Strukturální odraz souboru: všechno, na co se ICZ ptala, bez obsahu
+   dokumentů. provedlKdy se vynechává — ten se při každém exportu mění. */
+function odrazSouboru(doc) {
+  const o = { komponent: 0, odkazu: 0, spisy: [], dokumenty: [] };
+  o.komponent = doc.getElementsByTagNameNS(NS, "SouborZalozeni").length;
+  o.odkazu = doc.getElementsByTagNameNS(NS, "dmFileLink").length;
+
+  for (const s of doc.getElementsByTagNameNS(NS, "SpisPostoupeni")) {
+    const p = s.getElementsByTagNameNS(NS, "ProfilSpisu")[0];
+    o.spisy.push({
+      znacka: txt(p, "SpisovaZnacka"), znak: txt(p, "SpisovyZnak"),
+      plan: txt(p, "SpisovyPlan"), vlastnik: txt(p, "VlastniKdo"),
+      poradi: [...s.getElementsByTagNameNS(NS, "PoradiVeSpisu")]
+        .map(x => x.textContent.trim()).join(","),
+      vlozene: [...s.getElementsByTagNameNS(NS, "DokumentIdVlozeny")]
+        .map(x => (x.textContent || "").trim()).join(","),
+    });
+  }
+
+  for (const d of doc.getElementsByTagNameNS(NS, "DokumentPostoupeni")) {
+    const p = d.getElementsByTagNameNS(NS, "ProfilDokumentu")[0];
+    if (!p) continue;
+    // odkazy vlastního seznamu dokumentu × odkazy uvnitř zásilek
+    const vZasilce = new Set();
+    for (const z of d.getElementsByTagNameNS(NS, "ZasilkaInfo"))
+      for (const l of z.getElementsByTagNameNS(NS, "dmFileLink")) vZasilce.add(l);
+    const mt = { main: 0, enclosure: 0, dorucenka: 0, jine: 0 }, mtZas = [];
+    for (const l of d.getElementsByTagNameNS(NS, "dmFileLink")) {
+      const t = l.getAttribute("dmFileMetaType") || "jine";
+      if (vZasilce.has(l)) mtZas.push(t);
+      else mt[t in mt ? t : "jine"]++;
+    }
+    const zas = [...d.getElementsByTagNameNS(NS, "ZasilkaInfo")].map(z =>
+      [txt(z, "ZpusobManipulaceId"), txt(z, "DatumDoruceni"),
+       txt(z, "DatumVypraveni")].join("|"));
+    o.dokumenty.push({
+      id: txt(p, "Identifikator", "HodnotaID") ||
+          [...d.getElementsByTagNameNS(NS, "HodnotaID")].map(x =>
+            x.textContent.trim())[0] || "?",
+      denik: txt(p, "PodaciDenik"), poradi: txt(p, "PodaciDenikPoradi"),
+      rok: txt(p, "PodaciDenikRok"), stav: txt(p, "StavDokumentu"),
+      vznik: txt(p, "DatumCasVytvoreni"),
+      vyrizeni: [...d.getElementsByTagNameNS(NS, "DatumCasVyrizeni")]
+        .map(x => x.textContent.trim()).join(","),
+      zpusobVyrizeni: txt(p, "ZpusobVyrizeni"),
+      znak: txt(p, "SpisovyZnak"), vlastnik: txt(p, "VlastniKdo"),
+      listu: txt(p, "PocetListu"), priloh: txt(p, "PocetPriloh"),
+      metatypy: `main ${mt.main} / encl ${mt.enclosure} / dor ${mt.dorucenka}`
+        + (mt.jine ? ` / bez ${mt.jine}` : ""),
+      metatypyZasilek: mtZas.sort().join(","),
+      zasilky: zas.sort().join(" ; "),
+    });
+  }
+  o.spisy.sort((a, b) => a.znacka.localeCompare(b.znacka));
+  o.dokumenty.sort((a, b) => a.id.localeCompare(b.id));
+  return o;
+}
+
+async function odrazSady(files) {
+  const m = new Map();
+  for (const f of files) {
+    const txtXml = await bezObsahu(f);
+    const doc = new DOMParser().parseFromString(txtXml, "application/xml");
+    if (doc.querySelector("parsererror")) { m.set(f.name, { chyba: "nečitelné XML" }); continue; }
+    m.set(f.name, odrazSouboru(doc));
+  }
+  return m;
+}
+
+/* Rekurzivní srovnání dvou odrazů; vrací seznam popisů rozdílů. */
+function srovnej(a, b, kde = "") {
+  const r = [];
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length)
+      r.push(`${kde}: počet ${a.length} → ${b.length}`);
+    for (let i = 0; i < Math.min(a.length, b.length); i++)
+      r.push(...srovnej(a[i], b[i], `${kde}[${i + 1}]`));
+  } else if (a && b && typeof a === "object" && typeof b === "object") {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)]))
+      r.push(...srovnej(a[k], b[k], kde ? `${kde} · ${k}` : k));
+  } else if (String(a ?? "") !== String(b ?? "")) {
+    r.push(`${kde}: „${a ?? ""}“ → „${b ?? ""}“`);
+  }
+  return r;
+}
+
+let REF = null, NOV = null;
+el("tlRef").onclick = () => el("vRef").click();
+el("tlNov").onclick = () => el("vNov").click();
+el("vRef").onchange = e => {
+  REF = [...e.target.files];
+  stav("s6", `reference: ${REF.length} souborů`);
+};
+el("vNov").onchange = e => {
+  NOV = [...e.target.files];
+  stav("s6", `nové: ${NOV.length} souborů`);
+};
+el("tlPorovnej").onclick = async () => {
+  if (!REF || !NOV) { stav("s6", "vyberte obě sady souborů", "chyba"); return; }
+  stav("s6", "porovnávám…");
+  el("rozdily").innerHTML = "";
+  const [ra, nb] = [await odrazSady(REF), await odrazSady(NOV)];
+  const rozdily = [];
+  for (const jmeno of new Set([...ra.keys(), ...nb.keys()])) {
+    if (!ra.has(jmeno)) { rozdily.push(`${jmeno}: v referenci není`); continue; }
+    if (!nb.has(jmeno)) { rozdily.push(`${jmeno}: v nové sadě chybí`); continue; }
+    for (const x of srovnej(ra.get(jmeno), nb.get(jmeno))) rozdily.push(`${jmeno} — ${x}`);
+  }
+  if (!rozdily.length) {
+    stav("s6", `shoda — ${ra.size} souborů bez jediného rozdílu`, "ok");
+    el("k6").classList.add("hotovo");
+  } else {
+    stav("s6", `${rozdily.length} rozdílů`, "chyba");
+    el("k6").classList.remove("hotovo");
+    el("rozdily").innerHTML = '<ul style="margin:0;padding-left:18px;font-size:13px">'
+      + rozdily.slice(0, 200).map(x => `<li>${esc(x)}</li>`).join("")
+      + (rozdily.length > 200 ? `<li>…a dalších ${rozdily.length - 200}</li>` : "")
+      + "</ul>";
+  }
+};
+
+/* ================================================================== start */
+if (!window.showDirectoryPicker) {
+  const v = el("prohlizec");
+  v.hidden = false;
+  v.innerHTML = location.protocol === "file:"
+    ? "Stránka je otevřená ze souboru na disku, kde prohlížeč zápis do složky "
+    + "nepovoluje. Dávka se proto vyrobí do paměti a stáhnete ji po souborech. "
+    + "<strong>Když stránku otevřete z adresy https (například GitHub Pages), "
+    + "půjde vybrat výstupní složku</strong> a soubory se do ní zapíší rovnou."
+    : "Tento prohlížeč neumí zapisovat přímo do složky — dávka se stáhne "
+    + "po souborech. Zápis do složky umí Chrome a Edge.";
+}
+naplnPlan();
+ohlasCiselniky();
+</script>
+</body>
+</html>
