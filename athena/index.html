@@ -121,6 +121,15 @@ table.t{width:100%;border-collapse:collapse;font-size:13px;margin-left:0}
 .obal-t{margin-left:30px;margin-top:6px;border:1px solid var(--li);border-radius:7px;
         overflow:hidden}
 h3{margin:18px 0 2px 30px;font-size:13.5px;font-weight:600}
+.t tr.ceka td{background:#fffaf0}
+.tlRadek{padding:4px 9px;border:1px solid var(--li);border-radius:6px;
+  background:var(--pz);color:var(--sl);cursor:pointer;font-size:12px;
+  white-space:nowrap;margin-left:6px}
+.tlRadek:hover{border-color:var(--ak);color:var(--ak)}
+.fmVstup{padding:6px 9px;border:1px solid var(--li);border-radius:6px;
+  background:var(--pl);color:var(--tx);min-width:230px;font-size:13px}
+.fmVstup.spatne{border-color:var(--vr)}
+.fmPopis{font-size:11.5px;color:var(--sl);margin-top:3px;max-width:330px}
 h3+p{margin:0 0 6px 30px;color:var(--sl);font-size:12.5px}
 </style>
   <div class="pole">
@@ -128,12 +137,18 @@ h3+p{margin:0 0 6px 30px;color:var(--sl);font-size:12.5px}
     <select id="vychoziZnak" class="siroky"></select>
   </div>
   <h3>Spisy</h3>
-  <p>Přepište jen tam, kde spis patří jinam než do výchozí skupiny.</p>
+  <p>Zatřídění se předvyplní z převodníku MMR → ÚRÚ. Projděte řádky, které
+  převodník vyplnit nedokázal; když je u nich správná výchozí skupina, stačí
+  ji potvrdit tlačítkem.</p>
+  <div class="rada" style="margin-left:30px;margin-top:8px">
+    <button class="tl" id="tlVychoziVse"></button>
+  </div>
   <div class="obal-t"><table class="t" id="tabSpisy"></table></div>
   <h3>Vlastníci</h3>
   <p>Každý vlastník ze zdrojové dávky musí dostat funkční místo v ÚRÚ.
   Toto přiřazení je převodník — uložte si ho a u další dávky načtěte.</p>
   <div class="obal-t"><table class="t" id="tabVlastnici"></table></div>
+  <datalist id="fmSeznam"></datalist>
   <div class="rada" style="margin-top:14px">
     <button class="tl" id="tlUlozRozh">Uložit rozhodnutí…</button>
     <button class="tl" id="tlNactiRozh">Načíst rozhodnutí…</button>
@@ -644,22 +659,51 @@ function kresliRozhodnuti() {
       else if (pr.n) { hint = `návrh ${pr.n.join(" nebo ")} — ${pr.d}`; trida = "nav"; }
       else if (pr.s) { hint = `vyberte ze skupiny ${pr.s} — ${pr.d}`; trida = "nav"; }
       else { hint = `nepřebírá se — ${pr.d}`; trida = "vr"; }
-      return `<tr><td class="mono">${esc(s.znacka)}</td>`
+      return `<tr${vyber ? "" : ' class="ceka"'}><td class="mono">${esc(s.znacka)}</td>`
         + `<td>${detiSpisu(s).length}</td>`
         + `<td class="mono" title="${esc(pr ? pr.z : "")}">${esc(zdroj || "—")}</td>`
         + `<td class="${trida}" style="font-size:12px">${esc(hint)}</td>`
         + `<td><select data-spis="${esc(s.znacka)}" class="znakSpisu">`
         + `<option value="">výchozí (${esc(S.vychozi)})</option>${opt(vyber)}</select>`
+        + (vyber ? "" : `<button class="tlRadek" data-vych="${esc(s.znacka)}">`
+          + `✓ výchozí ${esc(S.vychozi)}</button>`)
         + `<div class="nazevSpisu">${esc(txt(s.prvek, "Nazev").slice(0, 90))}</div>`
         + "</td></tr>";
     }).join("");
   el("tabSpisy").querySelectorAll(".znakSpisu").forEach(s => s.onchange = () => {
     if (s.value) S.rozhodnutiZnak.set(s.dataset.spis, s.value);
     else S.rozhodnutiZnak.delete(s.dataset.spis);
+    kresliRozhodnuti();
   });
+  // Potvrzení výchozí skupiny: nejčastější odpověď nemá stát za hledání
+  // v seznamu o 148 položkách.
+  el("tabSpisy").querySelectorAll("[data-vych]").forEach(b => b.onclick = () => {
+    S.rozhodnutiZnak.set(b.dataset.vych, S.vychozi);
+    kresliRozhodnuti();
+  });
+  const ceka = [...S.spisy.values()].filter(x => !S.rozhodnutiZnak.has(x.znacka));
+  const tlv = el("tlVychoziVse");
+  tlv.hidden = !ceka.length;
+  tlv.textContent = `Potvrdit výchozí ${S.vychozi} u zbývajících ${ceka.length}`;
+  tlv.onclick = () => {
+    for (const x of ceka) S.rozhodnutiZnak.set(x.znacka, S.vychozi);
+    kresliRozhodnuti();
+  };
 
   const vlastnici = [...new Set([...S.dokumenty.values()].map(d => d.vlastnik)
     .concat([...S.spisy.values()].map(s => s.vlastnik)).filter(Boolean))];
+  // Tvar zapsaný ve vstupu i v nabídce: kód, jméno a útvar, aby šlo hledat
+  // obojím. Název funkčního místa bývá shodný s útvarem, pak se neopakuje.
+  const oznaceniFM = f => {
+    const casti = [f.osoba, f.nazev];
+    if (f.utvar && f.utvar !== f.nazev) casti.push(f.utvar);
+    return [f.kod, [...new Set(casti.filter(Boolean))].join(" · ")]
+      .filter(Boolean).join(" — ");
+  };
+  const hodnotaFM = kod => {
+    const f = S.fm.find(x => x.kod === kod);
+    return f ? oznaceniFM(f) : "";
+  };
   const fmOpt = v => {
     let out = "", utvar = null;
     for (const f of S.fm) {
@@ -685,21 +729,48 @@ function kresliRozhodnuti() {
       return `<tr><td class="mono">${esc(v)}</td><td>${kolik}</td>`
         + `<td class="${/spárováno/.test(puvod) ? "" : "nav"}" style="font-size:12px">`
         + `${esc(puvod)}</td>`
-        + `<td><select data-v="${esc(v)}" class="vlastnikFM"${S.fm.length ? "" : " disabled"}>`
-        + `<option value="">— vyberte —</option>${fmOpt(S.rozhodnutiVlastnik.get(v) || "")}`
-        + "</select></td></tr>";
+        + `<td><input class="fmVstup vlastnikFM" list="fmSeznam" `
+        + `data-v="${esc(v)}" value="${esc(hodnotaFM(S.rozhodnutiVlastnik.get(v)))}" `
+        + `placeholder="pište příjmení nebo kód"${S.fm.length ? "" : " disabled"}>`
+        + `<div class="fmPopis" data-popis="${esc(v)}"></div></td></tr>`;
     }).join("");
-  el("tabVlastnici").querySelectorAll(".vlastnikFM").forEach(s => s.onchange = () => {
-    if (s.value) S.rozhodnutiVlastnik.set(s.dataset.v, s.value);
-    else S.rozhodnutiVlastnik.delete(s.dataset.v);
-    overRozhodnuti();
+  // Nabídka funkčních míst jako datalist: Chrome v ní hledá i uvnitř popisku,
+  // takže napsané příjmení seznam zúží. Běžný <select> umí jen začátek textu,
+  // a ten začíná kódem, takže podle příjmení v něm hledat nejde.
+  // Hledaný text musí být v hodnotě, ne jen v popisku: prohlížeče filtrují
+  // datalist spolehlivě podle hodnoty, podle popisku ne všechny. Proto je
+  // v hodnotě i jméno a útvar a kód se z ní zase odloupne.
+  el("fmSeznam").innerHTML = S.fm.map(f =>
+    `<option value="${esc(oznaceniFM(f))}"></option>`).join("");
+  const podleKodu = new Map(S.fm.map(f => [f.kod, f]));
+  const kodZTextu = t => (String(t || "").split(" — ")[0] || "").trim();
+  const popisFM = vst => {
+    const f = podleKodu.get(kodZTextu(vst.value));
+    const d = el("tabVlastnici").querySelector(
+      `[data-popis="${CSS.escape(vst.dataset.v)}"]`);
+    vst.classList.toggle("spatne", !!vst.value.trim() && !f);
+    if (d) d.textContent = f
+      ? [f.nazev, f.osoba, f.utvar].filter(Boolean).join(" · ")
+      : (vst.value.trim() ? "takové funkční místo v číselníku není" : "");
+  };
+  el("tabVlastnici").querySelectorAll(".vlastnikFM").forEach(vst => {
+    popisFM(vst);
+    vst.oninput = vst.onchange = () => {
+      const kod = kodZTextu(vst.value);
+      if (podleKodu.has(kod)) S.rozhodnutiVlastnik.set(vst.dataset.v, kod);
+      else S.rozhodnutiVlastnik.delete(vst.dataset.v);
+      popisFM(vst);
+      overRozhodnuti();
+    };
   });
   overRozhodnuti();
 }
 
 function overRozhodnuti() {
   const vlastnici = [...el("tabVlastnici").querySelectorAll(".vlastnikFM")];
-  const chybi = vlastnici.filter(s => !s.value).length;
+  const platne = new Set(S.fm.map(f => f.kod));
+  const chybi = vlastnici.filter(s =>
+    !platne.has((String(s.value || "").split(" — ")[0] || "").trim())).length;
   el("tlZapis").disabled = chybi > 0 || !S.spisy.size;
   stav("s3", chybi
     ? `${chybi} vlastník${chybi > 1 ? "ů" : ""} bez přiřazeného funkčního místa — `
