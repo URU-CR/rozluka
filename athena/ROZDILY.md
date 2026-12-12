@@ -7,15 +7,18 @@ obou verzí.
 
 | # | Odchylka | Druh | Stav |
 |---|---|---|---|
-| 1 | Pořadí událostí: `SouborZalozeni` musí předcházet `SpisPostoupeni` | vlastnost zdroje | — |
-| 2 | Vlastník se dohledává z historie v `DoplnujiciData` (akce „Přidán přístup … (Pozice) – Vlastník" bez pozdějšího odebrání) | vlastnost zdroje | — |
-| 3 | Zpracovatel se dohledává z `User/UserName` v historii, mimo `SYSTEM` | vlastnost zdroje | — |
-| 4 | Datum vyřízení se dohledává z poslední akce „Dokument uzavřen" | vlastnost zdroje | — |
-| 5 | Metatyp se čte z `dmFileLink`, ne z prvku `Soubor` | oprava do obou | — |
-| 6 | Metatyp `meta` (protokoly výstupního formátu, archivní doložky) | vlastnost zdroje | čeká na rozhodnutí |
-| 7 | Doručenky se párují k vypravení přes `ZasilkaInfo/dmID` a číslo v názvu souboru | vlastnost zdroje | — |
-| 8 | `main` + `PocetListu` > 0 → dvě hlavní komponenty | vlastnost zdroje | čeká na rozhodnutí |
-| 9 | `DoplnujiciData` se po vydolování zahazují | vlastnost zdroje | — |
+| 1 | Pořadí událostí: `SouborZalozeni` musí předcházet `SpisPostoupeni` | — | **řeší writer už dnes**, skládá soubor znovu |
+| 2 | Vlastník se dohledává z historie v `DoplnujiciData` (akce „Přidán přístup … (Pozice) – Vlastník" bez pozdějšího odebrání) | vlastnost zdroje | hotovo |
+| 3 | Zpracovatel se dohledává z `User/UserName` v historii, mimo `SYSTEM` | vlastnost zdroje | hotovo |
+| 4 | Datum vyřízení se dohledává z poslední akce „Dokument uzavřen" | vlastnost zdroje | hotovo |
+| 5 | Metatyp se čte z `dmFileLink`, ne z prvku `Soubor` | oprava do obou | hotovo |
+| 6 | Metatyp `meta` (protokoly výstupního formátu, archivní doložky) → `enclosure` | vlastnost zdroje | hotovo, lze přepnout na nemigrovat |
+| 7 | Metatyp doručenky (`enclosure` → `dorucenka`) podle názvu souboru | vlastnost zdroje | hotovo |
+| 7b | Rozdělení souborů mezi vypravení: Athena nechává u vypravení datovou schránkou seznam prázdný a všechny zprávy i doručenky sype do jednoho. Páruje se přes `dmID` a číslo v názvu; cizí soubor se z vypravení odebere | vlastnost zdroje | hotovo — v dávce MMR 145 vypravení spárováno, 84 si seznam nese samo |
+| 8 | `main` + `PocetListu` > 0 → dvě hlavní komponenty | — | **řešil writer už dnes** nulováním počtu listů |
+| 8b | Dokument **bez** digitální komponenty (19 z 397): nulování počtu listů z něj dělá prázdný záznam | oprava do obou | hotovo — počty listů se ponechají, forma dokumentu k potvrzení ICZ |
+| 9 | `DoplnujiciData` se po vydolování zahazují | — | **řeší writer už dnes**, píše jen rozšíření ICZ |
+| 9b | Datumy Atheny jsou bez časové zóny, eSpis je chce s posunem | vlastnost zdroje | hotovo |
 | 10 | Více podacích deníků na dokumentech (`83`, `ADMIN`, `OÚSS`, `OLP`, `OKM`, `OKO`) | vlastnost zdroje | čeká na MMR |
 
 ## Co se naopak nemění

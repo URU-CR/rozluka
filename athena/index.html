@@ -376,6 +376,51 @@ async function bezObsahu(file) {
   return out + (uvnitr ? "" : prekryv);
 }
 
+/* ======================================= dolování z DoplnujiciData Atheny */
+
+/** Athena do DoplnujiciData vyváží celou historii složky, zatímco v profilu
+    nechává vlastníka, zpracovatele i datum vyřízení prázdné. ICZ tato data
+    nezpracovává a zahazuje je, takže pro ni jsou ty tři údaje nenávratně
+    pryč a import spadne. Tady se z historie vytáhnou, než se zahodí.
+
+    Vlastník: poslední „Přidán přístup: X (Pozice) - Vlastník", který po sobě
+    nemá odebrání. Zpracovatel: první uživatel mimo SYSTEM. Vyřízení: poslední
+    akce „Dokument uzavřen" — pozor, dokumenty bývají oživené a znovu
+    uzavřené, takže platí ta poslední, ne první. */
+function dolujHistorii(p) {
+  const out = { vlastnik: "", zpracovatel: "", uzavreno: "" };
+  const dd = dite(p, "DoplnujiciData");
+  if (!dd) return out;
+  const drzeni = [];
+  for (const h of dd.getElementsByTagName("SlozkaHistorie")) {
+    const datum = (dite(h, "Datum")?.textContent || "").trim();
+    const popis = (dite(dite(h, "SlozkaHistorieAkce"), "DisplayName")
+      ?.textContent || "").trim();
+    const kdo = (dite(dite(h, "User"), "UserName")?.textContent || "").trim();
+    if (kdo && kdo !== "SYSTEM" && !out.zpracovatel) out.zpracovatel = kdo;
+    const m = /^(Přidán|Odebrán) přístup: (.+?) \(Pozice\) - Vlastník/.exec(popis);
+    if (m) drzeni.push({ datum, typ: m[1], kdo: m[2] });
+    if (/^Dokument uzavřen/.test(popis) && datum > out.uzavreno) out.uzavreno = datum;
+  }
+  drzeni.sort((a, b) => a.datum.localeCompare(b.datum));
+  let akt = "";
+  for (const d of drzeni) akt = d.typ === "Přidán" ? d.kdo : (d.kdo === akt ? "" : akt);
+  out.vlastnik = akt;
+  return out;
+}
+
+/** Athena píše datumy bez časové zóny (2023-07-17T12:45:04.820). eSpis je
+    chce s posunem, jinak je odmítne. */
+function sZonou(d) {
+  if (!d) return "";
+  if (/[+-]\d{2}:\d{2}$|Z$/.test(d)) return d;
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(\.\d+)?$/.exec(d.trim());
+  if (!m) return d;
+  const mesic = +m[1].slice(5, 7);
+  const posun = mesic >= 4 && mesic <= 9 ? "+02:00" : "+01:00";
+  return `${m[1]}T${m[2]}${(m[3] || ".000").slice(0, 4)}${posun}`;
+}
+
 function dite(e, j) { if (!e) return null; for (const d of e.children) if (d.localName === j) return d; return null; }
 function txt(e, ...c) { let k = e; for (const j of c) { k = dite(k, j); if (!k) return ""; } return (k.textContent || "").trim(); }
 function vse(e, j) { return e ? [...e.getElementsByTagNameNS(NS, j)] : []; }
@@ -400,13 +445,22 @@ el("vDavka").onchange = async e => {
     const k = doc.documentElement;
     for (const p of vse(k, "ProfilSpisu")) {
       const id = txt(p, "Identifikator", "HodnotaID");
-      if (id) S.spisy.set(id, { id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka") });
+      const h = dolujHistorii(p);
+      if (id) S.spisy.set(id, {
+        id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka"),
+        vlastnik: txt(p, "VlastniKdo") || h.vlastnik,
+      });
     }
     for (const p of vse(k, "ProfilDokumentu")) {
       const id = txt(p, "Identifikator", "HodnotaID");
+      const h = dolujHistorii(p);
       if (id) S.dokumenty.set(id, {
         id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka"),
-        cj: txt(p, "CisloJednaci"), vlastnik: txt(p, "VlastniKdo"),
+        cj: txt(p, "CisloJednaci"),
+        vlastnik: txt(p, "VlastniKdo") || h.vlastnik,
+        zpracovatel: h.zpracovatel,
+        uzavreno: sZonou(h.uzavreno),
+        zHistorie: !txt(p, "VlastniKdo") && !!h.vlastnik,
       });
     }
     for (const u of vse(k, "SouborZalozeni")) {
@@ -473,7 +527,7 @@ function kresliRozhodnuti() {
   });
 
   const vlastnici = [...new Set([...S.dokumenty.values()].map(d => d.vlastnik)
-    .concat([...S.spisy.values()].map(s => txt(s.prvek, "VlastniKdo"))).filter(Boolean))];
+    .concat([...S.spisy.values()].map(s => s.vlastnik)).filter(Boolean))];
   const fmOpt = v => {
     let out = "", utvar = null;
     for (const f of S.fm) {
@@ -581,7 +635,7 @@ function oSekunduPozdeji(vytvoreno) {
     v okamžiku vzniku. Kde dokument zásilky má, odvodí se datum z nich a není
     smyšlené. Kde je nemá (doručené dokumenty), zbývá okamžik vzniku. */
 function datumVyrizeni(d) {
-  const vytvoreno = txt(d.prvek, "DatumCasVytvoreni");
+  const vytvoreno = sZonou(txt(d.prvek, "DatumCasVytvoreni"));
   let nej = "";
   for (const v of [...d.prvek.children].filter(c => c.localName === "Vypraveni")) {
     const zi = dite(v, "ZasilkaInfo");
@@ -589,11 +643,17 @@ function datumVyrizeni(d) {
     const den = (txt(zi, "DatumDoruceni") || txt(zi, "DatumVypraveni")).slice(0, 10);
     if (den && den > nej) nej = den;
   }
+  // Athena nese skutečné uzavření v historii. Platí, jen když neodporuje
+  // vzniku ani doručení poslední zásilky — jinak by porušilo pravidlo ICZ.
+  if (d.uzavreno && d.uzavreno > vytvoreno
+      && (!nej || d.uzavreno.slice(0, 10) >= nej))
+    return { datum: d.uzavreno, odvozene: true, zdroj: "uzavření v historii" };
   if (nej) {
     const kand = nej + "T23:59:59.000+01:00";
-    if (kand > vytvoreno) return { datum: kand, odvozene: true };
+    if (kand > vytvoreno) return { datum: kand, odvozene: true,
+      zdroj: "doručení zásilek" };
   }
-  return { datum: oSekunduPozdeji(vytvoreno), odvozene: false };
+  return { datum: oSekunduPozdeji(vytvoreno), odvozene: false, zdroj: "" };
 }
 
 el("tlZapis").onclick = async () => {
@@ -692,7 +752,7 @@ function vypisSoubory() {
 async function zapisSpis(s, zapis, poradiDeniku) {
   const deti = detiSpisu(s);
   const znak = S.rozhodnutiZnak.get(s.znacka) || S.vychozi;
-  const vlastnikSpisu = S.rozhodnutiVlastnik.get(txt(s.prvek, "VlastniKdo"))
+  const vlastnikSpisu = S.rozhodnutiVlastnik.get(s.vlastnik)
     || S.rozhodnutiVlastnik.get(deti[0]?.vlastnik) || "";
 
   await zapis.pis('<?xml version="1.0" encoding="utf-8"?>\n'
@@ -715,6 +775,20 @@ async function zapisSpis(s, zapis, poradiDeniku) {
         videno.add(id);
         let mt = l.getAttribute("dmFileMetaType")
           || (zeZasilky ? "dorucenka" : "enclosure");
+        const jmenoS = l.getAttribute("dmFileDescr") || "";
+        // Athena značí doručenky jako enclosure; eSpis pro ně chce dorucenka.
+        if (mt !== "dorucenka" && /dorucenka/i.test(jmenoS)) {
+          zapisProt(s.znacka, d.cj || d.id, "dmFileMetaType", "opraveno",
+            mt, "dorucenka");
+          mt = "dorucenka";
+        }
+        // Metatyp meta eSpis nezná: protokoly výstupního formátu, protokoly
+        // podpisů a archivní doložky jsou z hlediska spisovky přílohy.
+        if (mt === "meta") {
+          zapisProt(s.znacka, d.cj || d.id, "dmFileMetaType", "opraveno",
+            "meta", "enclosure");
+          mt = "enclosure";
+        }
         if (mt === "main") {
           if (maMain) {
             zapisProt(s.znacka, d.cj || d.id, "dmFileMetaType", "opraveno",
@@ -786,15 +860,20 @@ async function kopirujObsah(file, zapis) {
 
 async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udalost) {
   const p = d.prvek, o = d.cj || d.id;
-  const vytvoreno = txt(p, "DatumCasVytvoreni");
+  const vytvoreno = sZonou(txt(p, "DatumCasVytvoreni"));
   const v = datumVyrizeni(d), vyrizeno = v.datum;
   zapisProt(znacka, o, "VecnaSkupina", "doplněno", "", `${SPISOVY_PLAN}/${znak}`);
   zapisProt(znacka, o, "PodaciDenik", "doplněno", "", PODACI_DENIK);
   zapisProt(znacka, o, "PodaciDenikPoradi", "doplněno", "", String(poradi), true);
-  zapisProt(znacka, o, "VlastniKdo", "přemapováno", d.vlastnik, vlastnik);
+  zapisProt(znacka, o, "VlastniKdo",
+    d.zHistorie ? "dohledáno v historii a přemapováno" : "přemapováno",
+    d.vlastnik, vlastnik);
+  if (d.zpracovatel)
+    zapisProt(znacka, o, "zpracovatel u původce", "dohledáno v historii",
+      d.zpracovatel, vlastnik);
   if (!txt(p, "Vyrizeni", "DatumCasVyrizeni"))
     zapisProt(znacka, o, "Vyrizeni",
-      v.odvozene ? "odvozeno z doručení zásilek" : "doplněno", "",
+      v.odvozene ? "odvozeno z " + v.zdroj : "doplněno", "",
       `${VYRIZENI_ZPUSOB} / ${vyrizeno}`, !v.odvozene);
 
   await zapis.pis(`    <v:DokumentPostoupeni UdalostId="${udalost}">\n`
@@ -813,10 +892,23 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
     + `          <v:SpisovyZnak>${esc(znak)}</v:SpisovyZnak>\n`
     + "        </v:VecnaSkupina>\n");
   await zapisSubjekty(zapis, p, znacka, o);
+  // Počty listů se nulují jen tam, kde dokument má digitální komponentu —
+  // tam by jinak vznikly dvě hlavní komponenty (analogový originál i jeho
+  // digitální podoba). Dokument bez komponenty je čistě analogový a nulováním
+  // by z něj zbyl prázdný záznam bez obsahu i bez počtu listů.
+  const maKomponentu = (d.komponenty || []).length > 0;
+  if (!maKomponentu)
+    zapisProt(znacka, o, "PocetListu", "ponecháno — dokument bez digitální "
+      + "komponenty, formu dokumentu musí potvrdit ICZ", txt(p, "PocetListu"),
+      txt(p, "PocetListu"));
   for (const pole of ["PocetListu", "PocetPriloh", "PocetListuPriloh"]) {
     const h = txt(p, pole);
-    if (h && h !== "0") zapisProt(znacka, o, pole, "vynulováno", h, "0");
-    await zapis.pis(`        <v:${pole}>0</v:${pole}>\n`);
+    if (maKomponentu) {
+      if (h && h !== "0") zapisProt(znacka, o, pole, "vynulováno", h, "0");
+      await zapis.pis(`        <v:${pole}>0</v:${pole}>\n`);
+    } else {
+      await zapis.pis(`        <v:${pole}>${esc(h || "0")}</v:${pole}>\n`);
+    }
   }
   await zapis.pis("        <v:DruhPriloh />\n        <v:DoplnujiciData>\n"
     + `          <icz:espisProfilExtensions xmlns:icz="${NSICZ}">\n`
@@ -893,7 +985,38 @@ async function zapisSubjekty(zapis, p, znacka, o) {
   await zapis.pis(out + "        </v:SouvisejiciSubjekty>\n");
 }
 
+/** Rozdělení souborů mezi vypravení.
+
+    Athena u vypravení datovou schránkou nechává seznam souborů prázdný
+    a všechny zprávy i doručenky sype do jednoho vypravení dohromady. ICZ to
+    vytkla jako nerozlišitelné — a z profilu samotného to opravdu nejde. Jde to
+    ale z čísla: vypravení má `dmID` a soubory se jmenují `zpráva_<dmID>.ZFO`
+    a `Dorucenka_<dmID>.ZFO`. V testovací dávce z MMR to platí u všech 145
+    vypravení, která vlastní seznam nemají.
+
+    Kde si vypravení seznam nese samo (84 případů), nechává se být. Soubor
+    patřící podle čísla jinému vypravení se ze seznamu odebere. */
+function rozdelOdkazy(p) {
+  const vypr = [...p.children].filter(c => c.localName === "Vypraveni");
+  const dmidy = vypr.map(v => txt(dite(v, "ZasilkaInfo"), "dmID")).filter(Boolean);
+  // Týž soubor je odkazovaný z profilu dokumentu i ze souhrnné zásilky,
+  // takže bez odstranění duplicit by se do vypravení zapsal dvakrát.
+  const videno = new Set();
+  const vsechny = [...p.getElementsByTagNameNS(NS, "dmFileLink")].map(l => ({
+    descr: l.getAttribute("dmFileDescr") || "",
+    metatyp: l.getAttribute("dmFileMetaType") || "enclosure",
+    id: txt(l, "Identifikator", "HodnotaID"),
+  })).filter(x => {
+    const k = x.id || x.descr;
+    if (videno.has(k)) return false;
+    videno.add(k); return true;
+  });
+  const cislo = d => (/(\d{6,})/.exec(d) || [])[1] || "";
+  return { dmidy, vsechny, cislo };
+}
+
 async function zapisZasilky(zapis, p, znacka, o) {
+  const R = rozdelOdkazy(p);
   for (const smer of ["Doruceni", "Vypraveni"]) {
     for (const v of [...p.children].filter(c => c.localName === smer)) {
       const zi = dite(v, "ZasilkaInfo");
@@ -927,20 +1050,50 @@ async function zapisZasilky(zapis, p, znacka, o) {
           }
         }
       }
+      const dmid = txt(zi, "dmID");
       const odk = dite(zi, "OdkazyNaSoubory");
-      if (odk && odk.children.length) {
+      let seznam = [...(odk ? odk.children : [])].map(l => ({
+        descr: l.getAttribute("dmFileDescr") || "",
+        metatyp: l.getAttribute("dmFileMetaType") || "main",
+        id: txt(l, "Identifikator", "HodnotaID"),
+      }));
+      if (smer === "Vypraveni") {
+        if (dmid && !seznam.length) {
+          // Zpráva a doručenka tohoto vypravení, dohledané podle čísla.
+          seznam = R.vsechny.filter(x => R.cislo(x.descr) === dmid)
+            .map(x => ({ ...x,
+              metatyp: /dorucenka/i.test(x.descr) ? "dorucenka" : x.metatyp }));
+          if (seznam.length)
+            zapisProt(znacka, o, "OdkazyNaSoubory zásilky",
+              "dohledáno podle dmID", "", seznam.map(x => x.descr).join(", "));
+        } else if (seznam.length) {
+          // Soubor patřící podle čísla jinému vypravení tady nemá co dělat.
+          const cizi = seznam.filter(x => {
+            const c = R.cislo(x.descr);
+            return c && c !== dmid && R.dmidy.includes(c);
+          });
+          if (cizi.length) {
+            seznam = seznam.filter(x => !cizi.includes(x));
+            zapisProt(znacka, o, "OdkazyNaSoubory zásilky", "odebráno — patří "
+              + "k jinému vypravení", cizi.map(x => x.descr).join(", "), "");
+          }
+          seznam = seznam.map(x => ({ ...x,
+            metatyp: /dorucenka/i.test(x.descr) ? "dorucenka" : x.metatyp }));
+        }
+      }
+      if (seznam.length) {
         out += "            <v:OdkazyNaSoubory>\n";
-        for (const l of odk.children)
-          out += `              <v:dmFileLink dmFileMetaType="${esc(l.getAttribute("dmFileMetaType") || "main")}"`
-            + ` dmFileDescr="${esc(l.getAttribute("dmFileDescr") || "")}" dmFinalniVerze="A">\n`
+        for (const l of seznam)
+          out += `              <v:dmFileLink dmFileMetaType="${esc(l.metatyp)}"`
+            + ` dmFileDescr="${esc(l.descr)}" dmFinalniVerze="A">\n`
             + "                <v:Identifikator>\n"
-            + `                  <v:HodnotaID>${esc(txt(l, "Identifikator", "HodnotaID"))}</v:HodnotaID>\n`
+            + `                  <v:HodnotaID>${esc(l.id)}</v:HodnotaID>\n`
             + "                  <v:ZdrojID>MIGRACE</v:ZdrojID>\n"
             + "                </v:Identifikator>\n              </v:dmFileLink>\n";
         out += "            </v:OdkazyNaSoubory>\n";
       }
       if (zpusob === "DatovaSchranka")
-        out += `            <v:dmID>${esc(txt(zi, "dmID"))}</v:dmID>\n`;
+        out += `            <v:dmID>${esc(dmid)}</v:dmID>\n`;
       await zapis.pis(out + `          </v:ZasilkaInfo>\n        </v:${smer}>\n`);
     }
   }
@@ -960,7 +1113,7 @@ async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
     + "          <v:ZdrojID>MIGRACE</v:ZdrojID>\n        </v:Identifikator>\n"
     + `        <v:Nazev>${esc(txt(p, "Nazev").slice(0, 100))}</v:Nazev>\n`
     + `        <v:SpisovaZnacka>${esc(s.znacka)}</v:SpisovaZnacka>\n`
-    + `        <v:DatumCasVytvoreni>${esc(txt(p, "DatumCasVytvoreni"))}</v:DatumCasVytvoreni>\n`
+    + `        <v:DatumCasVytvoreni>${esc(sZonou(txt(p, "DatumCasVytvoreni")))}</v:DatumCasVytvoreni>\n`
     + "        <v:VecnaSkupina>\n"
     + `          <v:SpisovyPlan>${SPISOVY_PLAN}</v:SpisovyPlan>\n`
     + `          <v:SpisovyZnak>${esc(znak)}</v:SpisovyZnak>\n`
