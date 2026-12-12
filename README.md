@@ -9,7 +9,9 @@ eSpis G2 při vzniku Úřadu rozvoje území ČR k 1. 1. 2027.
 Dvě samostatné stránky záměrně. Verze pro Ginis prošla ověřením ICZ na dávce
 z MD a do jejího dořešení se nemění; verze pro Athenu se vyvíjí a může být
 rozbitá. Každá stránka je jeden soubor bez společného kódu, takže se navzájem
-neovlivní. Stav ověřený u MD nese značka `md-overeno-2026-12-12`.
+neovlivní. Dávka, kterou ICZ ověřila, vznikla z commitu `552a7e3`; transformační
+logika je od té doby nedotčená (`66d5c48` přidal jen kontrolu proti referenci
+a hlášení zrušeného výběru složky).
 
 Až ICZ odsouhlasí obě dávky, stránky se spojí do jedné s rozpoznáním zdroje.
 Podmínka spojení: krok 6 obou referenčních dávek musí proti spojené verzi
