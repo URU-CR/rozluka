@@ -1101,10 +1101,23 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
     + `          <v:SpisovyZnak>${esc(znak)}</v:SpisovyZnak>\n`
     + "        </v:VecnaSkupina>\n");
   await zapisSubjekty(zapis, p, znacka, o);
+  // Počty listů se nulují jen tam, kde dokument má digitální komponentu —
+  // tam by jinak vznikly dvě hlavní komponenty (analogový originál i jeho
+  // digitální podoba). Dokument bez komponenty je čistě analogový a nulováním
+  // by z něj zbyl prázdný záznam bez obsahu i bez počtu listů.
+  const maKomponentu = (d.komponenty || []).length > 0;
+  if (!maKomponentu)
+    zapisProt(znacka, o, "PocetListu", "ponecháno — dokument bez digitální "
+      + "komponenty, formu dokumentu musí potvrdit ICZ", txt(p, "PocetListu"),
+      txt(p, "PocetListu"));
   for (const pole of ["PocetListu", "PocetPriloh", "PocetListuPriloh"]) {
     const h = txt(p, pole);
-    if (h && h !== "0") zapisProt(znacka, o, pole, "vynulováno", h, "0");
-    await zapis.pis(`        <v:${pole}>0</v:${pole}>\n`);
+    if (maKomponentu) {
+      if (h && h !== "0") zapisProt(znacka, o, pole, "vynulováno", h, "0");
+      await zapis.pis(`        <v:${pole}>0</v:${pole}>\n`);
+    } else {
+      await zapis.pis(`        <v:${pole}>${esc(h || "0")}</v:${pole}>\n`);
+    }
   }
   await zapis.pis("        <v:DruhPriloh />\n        <v:DoplnujiciData>\n"
     + `          <icz:espisProfilExtensions xmlns:icz="${NSICZ}">\n`
