@@ -500,7 +500,7 @@ async function bezObsahu(file) {
     akce „Dokument uzavřen" — pozor, dokumenty bývají oživené a znovu
     uzavřené, takže platí ta poslední, ne první. */
 function dolujHistorii(p) {
-  const out = { vlastnik: "", zpracovatel: "", uzavreno: "" };
+  const out = { vlastnik: "", zpracovatel: "", uzavreno: "", prepis: null };
   const dd = dite(p, "DoplnujiciData");
   if (!dd) return out;
   const drzeni = [];
@@ -513,6 +513,14 @@ function dolujHistorii(p) {
     const m = /^(Přidán|Odebrán) přístup: (.+?) \(Pozice\) - Vlastník/.exec(popis);
     if (m) drzeni.push({ datum, typ: m[1], kdo: m[2] });
     if (/^Dokument uzavřen/.test(popis) && datum > out.uzavreno) out.uzavreno = datum;
+    // Původce v letech 2021 a 2023 hromadně oživil a znovu uzavřel staré
+    // dokumenty, čímž přepsal datum uzavření. Je to jeho evidence a jeho
+    // rozhodnutí, takže se nic nemění — ale zaznamená se to, ať je doložené,
+    // že o tom víme a sáhli jsme na to vědomě ne.
+    const zm = /^Změna datumu uzavření (\d{2}\.\d{2}\.\d{4}) na (\d{2}\.\d{2}\.\d{4})/
+      .exec(popis);
+    if (zm && (!out.prepis || zm[1] < out.prepis.puvodni))
+      out.prepis = { puvodni: zm[1], nove: zm[2], kdy: datum.slice(0, 10), kdo };
   }
   drzeni.sort((a, b) => a.datum.localeCompare(b.datum));
   let akt = "";
@@ -577,7 +585,7 @@ el("vDavka").onchange = async e => {
         cj: txt(p, "CisloJednaci"),
         vlastnik: txt(p, "VlastniKdo") || h.vlastnik,
         zpracovatel: h.zpracovatel,
-        uzavreno: sZonou(h.uzavreno),
+        uzavreno: sZonou(h.uzavreno), prepis: h.prepis,
         zHistorie: !txt(p, "VlastniKdo") && !!h.vlastnik,
       });
     }
@@ -1217,6 +1225,11 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
   zapisProt(znacka, o, "VlastniKdo",
     d.zHistorie ? "dohledáno v historii a přemapováno" : "přemapováno",
     d.vlastnik, vlastnik);
+  if (d.prepis)
+    zapisProt(znacka, o, "DatumCasVyrizeni",
+      `datum uzavření přepsal původce ${d.prepis.kdy} (${d.prepis.kdo}) — `
+      + "ponecháno beze změny, je to jeho evidence",
+      d.prepis.puvodni, d.prepis.nove);
   if (d.zpracovatel)
     zapisProt(znacka, o, "zpracovatel u původce", "dohledáno v historii",
       d.zpracovatel, vlastnik);
