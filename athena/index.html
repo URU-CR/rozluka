@@ -1524,8 +1524,16 @@ function odrazSouboru(doc) {
   for (const s of doc.getElementsByTagNameNS(NS, "SpisPostoupeni")) {
     const p = s.getElementsByTagNameNS(NS, "ProfilSpisu")[0];
     o.spisy.push({
-      znacka: txt(p, "SpisovaZnacka"), znak: txt(p, "SpisovyZnak"),
-      plan: txt(p, "SpisovyPlan"), vlastnik: txt(p, "VlastniKdo"),
+      znacka: txt(p, "SpisovaZnacka"),
+      // Znak a plán leží uvnitř VecnaSkupina, ne přímo v profilu. Dřív se
+      // četly z profilu, vycházely prázdné a kontrola byla slepá vůči
+      // zatřídění — tedy vůči tomu nejdůležitějšímu, co nástroj rozhoduje.
+      znak: txt(p, "VecnaSkupina", "SpisovyZnak"),
+      plan: txt(p, "VecnaSkupina", "SpisovyPlan"),
+      rezim: [txt(p, "SkartacniRezim", "SkartacniZnak"),
+        txt(p, "SkartacniRezim", "SkartacniLhuta"),
+        txt(p, "SkartacniRezim", "SpousteciUdalost")].join("/"),
+      vlastnik: txt(p, "VlastniKdo"),
       poradi: [...s.getElementsByTagNameNS(NS, "PoradiVeSpisu")]
         .map(x => x.textContent.trim()).join(","),
       vlozene: [...s.getElementsByTagNameNS(NS, "DokumentIdVlozeny")]
@@ -1546,9 +1554,16 @@ function odrazSouboru(doc) {
       if (vZasilce.has(l)) mtZas.push(t);
       else mt[t in mt ? t : "jine"]++;
     }
-    const zas = [...d.getElementsByTagNameNS(NS, "ZasilkaInfo")].map(z =>
-      [txt(z, "ZpusobManipulaceId"), txt(z, "DatumDoruceni"),
-       txt(z, "DatumVypraveni")].join("|"));
+    // Celá zásilková služba, ne jen způsob manipulace: druh zásilky i
+    // doplňkové služby rozhodují o tom, jestli zásilka sedne na definici.
+    const zas = [...d.getElementsByTagNameNS(NS, "ZasilkaInfo")].map(z => {
+      const ps = dite(z, "PostovniSluzby");
+      return [txt(z, "ZpusobManipulaceId"),
+        txt(z, "DruhZasilkyId") || txt(z, "DruhZasilkyText"),
+        [...(ps ? ps.children : [])].map(x => (x.textContent || "").trim())
+          .join("+"),
+        txt(z, "DatumDoruceni"), txt(z, "DatumVypraveni")].join("|");
+    });
     o.dokumenty.push({
       id: txt(p, "Identifikator", "HodnotaID") ||
           [...d.getElementsByTagNameNS(NS, "HodnotaID")].map(x =>
@@ -1558,8 +1573,13 @@ function odrazSouboru(doc) {
       vznik: txt(p, "DatumCasVytvoreni"),
       vyrizeni: [...d.getElementsByTagNameNS(NS, "DatumCasVyrizeni")]
         .map(x => x.textContent.trim()).join(","),
-      zpusobVyrizeni: txt(p, "ZpusobVyrizeni"),
-      znak: txt(p, "SpisovyZnak"), vlastnik: txt(p, "VlastniKdo"),
+      zpusobVyrizeni: txt(p, "Vyrizeni", "ZpusobVyrizeni"),
+      znak: txt(p, "VecnaSkupina", "SpisovyZnak"),
+      plan: txt(p, "VecnaSkupina", "SpisovyPlan"),
+      rezim: [txt(p, "SkartacniRezim", "SkartacniZnak"),
+        txt(p, "SkartacniRezim", "SkartacniLhuta"),
+        txt(p, "SkartacniRezim", "SpousteciUdalost")].join("/"),
+      vlastnik: txt(p, "VlastniKdo"),
       listu: txt(p, "PocetListu"), priloh: txt(p, "PocetPriloh"),
       metatypy: `main ${mt.main} / encl ${mt.enclosure} / dor ${mt.dorucenka}`
         + (mt.jine ? ` / bez ${mt.jine}` : ""),
@@ -1622,7 +1642,29 @@ el("tlPorovnej").onclick = async () => {
     if (!nb.has(jmeno)) { rozdily.push(`${jmeno}: v nové sadě chybí`); continue; }
     for (const x of srovnej(ra.get(jmeno), nb.get(jmeno))) rozdily.push(`${jmeno} — ${x}`);
   }
+  // Pole, které je prázdné úplně všude, se nemůže nikdy lišit — kontrola ho
+  // tiše přehlíží. Přesně tak zůstal dlouho nehlídaný spisový znak, protože
+  // se četl ze špatné úrovně. Proto se taková pole vypisují.
+  const nesledovano = (() => {
+    const neprazdne = new Set(), vsechna = new Set();
+    const projdi = (o, kde) => {
+      if (Array.isArray(o)) return o.forEach(x => projdi(x, kde));
+      if (o && typeof o === "object")
+        return Object.entries(o).forEach(([k, v]) => projdi(v, kde ? `${kde}.${k}` : k));
+      vsechna.add(kde);
+      if (String(o ?? "").trim()) neprazdne.add(kde);
+    };
+    for (const o of [...ra.values(), ...nb.values()]) projdi(o, "");
+    return [...vsechna].filter(x => !neprazdne.has(x));
+  })();
+  const poznamka = nesledovano.length
+    ? `<p class="n" style="margin-top:8px">Pozor: tato pole jsou prázdná ve `
+      + `všech souborech obou sad, takže je porovnání nemůže uhlídat: `
+      + `<strong>${esc(nesledovano.join(", "))}</strong>. Buď je dávka `
+      + "nenese, nebo je otisk čte ze špatného místa.</p>"
+    : "";
   if (!rozdily.length) {
+    el("rozdily").innerHTML = poznamka;
     stav("s6", `shoda — ${ra.size} souborů bez jediného rozdílu`, "ok");
     el("k6").classList.add("hotovo");
   } else {
@@ -1631,7 +1673,7 @@ el("tlPorovnej").onclick = async () => {
     el("rozdily").innerHTML = '<ul style="margin:0;padding-left:18px;font-size:13px">'
       + rozdily.slice(0, 200).map(x => `<li>${esc(x)}</li>`).join("")
       + (rozdily.length > 200 ? `<li>…a dalších ${rozdily.length - 200}</li>` : "")
-      + "</ul>";
+      + "</ul>" + poznamka;
   }
 };
 
