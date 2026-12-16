@@ -1518,7 +1518,18 @@ el("tlPorovnej").onclick = async () => {
     stav("s6", `shoda — ${ra.size} souborů bez jediného rozdílu`, "ok");
     el("k6").classList.add("hotovo");
   } else {
-    stav("s6", `${rozdily.length} rozdílů`, "chyba");
+    // Výpis se ořezává, aby stránku nezahltil — souhrn podle polí ale musí
+    // pokrýt všechno, jinak by se za ořezem mohl schovat zrovna ten rozdíl,
+    // kvůli kterému se kontrola pouští.
+    const podlePole = {};
+    for (const r of rozdily) {
+      const m = /· ([^:]+):/.exec(r);
+      const k = m ? m[1].trim() : "ostatní";
+      podlePole[k] = (podlePole[k] || 0) + 1;
+    }
+    const souhrn = Object.entries(podlePole).sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${esc(k)} ${v}×`).join(" · ");
+    stav("s6", `${rozdily.length} rozdílů — ${souhrn}`, "chyba");
     el("k6").classList.remove("hotovo");
     el("rozdily").innerHTML = '<ul style="margin:0;padding-left:18px;font-size:13px">'
       + rozdily.slice(0, 200).map(x => `<li>${esc(x)}</li>`).join("")
