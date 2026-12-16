@@ -83,6 +83,7 @@ se neodesílají.</p>
   <div class="rada">
     <button class="tl" id="tlPlan">Nahradit spisový plán…</button>
     <button class="tl" id="tlFM">Nahradit funkční místa…</button>
+    <button class="tl" id="tlZapomen" hidden>Zapomenout zapamatovaná</button>
     <input type="file" id="vPlan" accept=".csv"><input type="file" id="vFM" accept=".xml,.csv,.txt">
   </div>
   <div class="stav" id="s1"></div>
@@ -291,7 +292,8 @@ el("vPlan").onchange = async e => {
     kod: x[iK].trim(), nazev: x[iN].trim(),
     skupina: iU >= 0 && x[iU].includes("kupina") && !x[iU].includes("okument"),
   }));
-  naplnPlan(); ohlasCiselniky();
+  naplnPlan();
+  ohlasCiselniky();
 };
 
 const NSORG = "http://i.cz/espis/org_struktura/v_01_00";
@@ -347,6 +349,7 @@ function ctiOrgAdmin(doc) {
 }
 
 el("tlFM").onclick = () => el("vFM").click();
+el("tlZapomen").onclick = zapomenFM;
 el("vFM").onchange = async e => {
   const f = e.target.files[0];
   const text = await f.text();
@@ -358,8 +361,9 @@ el("vFM").onchange = async e => {
     S.fm = ctiOrgAdmin(doc);
     el("fmSloupce").hidden = true;
     if (!S.fm.length) { stav("s1", "V exportu nejsou žádná funkční místa.", "chyba"); return; }
+    S.ulozenoKdy = ulozFM() ? new Date().toISOString() : null;
     ohlasCiselniky();
-    if (!el("k3").hidden) kresliRozhodnuti();
+    if (!el("k3").hidden) { predvyplnVlastniky(); kresliRozhodnuti(); }
     return;
   }
   S.fmRadky = ctiCsv(text);
@@ -384,12 +388,59 @@ el("vFM").onchange = async e => {
   prerovnej();
 };
 
+/* ===================================== zapamatovaná funkční místa
+
+   Snapshot z OrgAdminu se jinak nahrává při každém otevření stránky. Ukládá
+   se proto jen to, co aplikace potřebuje — kód, název, útvar, jméno a vazba
+   na pracovníka — ne celý soubor z OrgAdminu, který nese i hesla v otevřeném
+   textu. Data zůstávají v prohlížeči na tomhle počítači a nikam se neposílají.
+   Úložiště může být nedostupné (soukromé okno, otevření ze souboru), proto je
+   všechno v try/catch a případné selhání se jen ohlásí. */
+const KLIC_FM = "rozluka.fm.v1";
+
+function ulozFM() {
+  try {
+    localStorage.setItem(KLIC_FM, JSON.stringify({
+      kdy: new Date().toISOString(),
+      fm: S.fm,
+      osoby: [...(S.fmOsobaPlna || new Map())],
+      utvary: [...(S.fmUtvarCislo || new Map())],
+    }));
+    return true;
+  } catch (e) { return false; }
+}
+
+function nactiUlozenaFM() {
+  try {
+    const u = JSON.parse(localStorage.getItem(KLIC_FM) || "null");
+    if (!u || !Array.isArray(u.fm) || !u.fm.length) return null;
+    S.fm = u.fm;
+    S.fmOsobaPlna = new Map(u.osoby || []);
+    S.fmUtvarCislo = new Map(u.utvary || []);
+    return u.kdy;
+  } catch (e) { return null; }
+}
+
+function zapomenFM() {
+  try { localStorage.removeItem(KLIC_FM); } catch (e) { /* nevadí */ }
+  S.fm = FM_VESTAVENA.map(f => ({ ...f, osoba: "" }));
+  S.fmOsobaPlna = new Map(); S.fmUtvarCislo = new Map();
+  S.ulozenoKdy = null;
+  ohlasCiselniky();
+  if (!el("k3").hidden) { predvyplnVlastniky(); kresliRozhodnuti(); }
+}
+
 function ohlasCiselniky() {
   const hotovo = S.fm.length > 0 && polozkyPlanu().length > 0;
   el("k1").classList.toggle("hotovo", hotovo);
+  const kdy = S.ulozenoKdy
+    ? new Date(S.ulozenoKdy).toLocaleDateString("cs-CZ")
+    : null;
   stav("s1", `spisový plán: ${polozkyPlanu().length} položek · `
-    + `funkční místa: ${S.fm.length}`,
+    + `funkční místa: ${S.fm.length}`
+    + (kdy ? ` · zapamatovaná z OrgAdminu (${kdy})` : ""),
     hotovo ? "ok" : "");
+  el("tlZapomen").hidden = !kdy;
 }
 
 function naplnPlan() {
@@ -1551,6 +1602,7 @@ if (!window.showDirectoryPicker) {
     + "po souborech. Zápis do složky umí Chrome a Edge.";
 }
 naplnPlan();
+S.ulozenoKdy = nactiUlozenaFM();
 ohlasCiselniky();
 </script>
 </body>
