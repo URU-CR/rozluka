@@ -23,6 +23,11 @@ obou verzí.
 | 12 | Vlastník se páruje na funkční místo ÚRÚ podle jména pracovníka v ESPIS, přes tituly a provozní poznámky | oprava do obou | hotovo — 6 z 10 vlastníků, 134 z 397 dokumentů |
 | 10 | Více podacích deníků na dokumentech (`83`, `ADMIN`, `OÚSS`, `OLP`, `OKM`, `OKO`) | vlastnost zdroje | čeká na MMR |
 
+| 13 | `ZdrojID` nese zkratku úřadu (`MIGRACE_MD` × `MIGRACE_MMR`), aby byl po migraci vidět původ | vlastnost zdroje | hotovo |
+| 14 | `PodaciDenik` = `PD`, `SpisovyPlan` = `SP_2026-12-15` podle konfigurace DESÚ | oprava do obou | hotovo |
+| 15 | Zásilka musí sednout na jednu z 26 definovaných služeb eSpisu; dohledává se podle způsobu manipulace, druhu a doplňkových služeb | oprava do obou | hotovo |
+| 15b | Způsoby manipulace, které DESÚ v číselníku nemá (`EPodatelnaMail`, `Kuryr`, `Fax`) | vlastnost zdroje | čeká na ICZ |
+
 ## Co se naopak nemění
 
 Cílový tvar je týž: jmenné prostory, struktura `UdalostiRequest`, číselné

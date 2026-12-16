@@ -577,10 +577,78 @@ function stahni(jmeno, obsah, typ) {
 
 /* ============================================================= transformace */
 
+/* Definice zásilkových služeb nakonfigurované v eSpis G2 na DESÚ.
+
+   ICZ je vyexportovala z produkčního prostředí; pokrývají i hlubokou minulost,
+   takže platí pro celé období migrovaných dat. Zásilka musí přesně sednout na
+   jednu z nich — nestačí vyplnit způsob manipulace a od zbytku odhlédnout,
+   jak to dělaly zdrojové dávky.
+
+   zp = ZpusobManipulaceId · di = DruhZasilkyId · dt = DruhZasilkyText
+   si = PostovniSluzbaId (více) · st = PostovniSluzbaText (více) */
+const SLUZBY = [{"n":"Obyčejné psaní - standard","zp":"Posta","di":"ObycejnePsaniStandard","dt":"","si":[],"st":[]},{"n":"Obyčejné psaní","zp":"Posta","di":"ObycejnePsani","dt":"","si":[],"st":[]},{"n":"Obyčejná slepecká zásilka","zp":"Posta","di":"ObycejnaSlepeckaZasilka","dt":"","si":[],"st":[]},{"n":"Cenné psaní","zp":"Posta","di":"CennePsani","dt":"","si":[],"st":[]},{"n":"Obyčejný balík","zp":"Posta","di":"ObycejnyBalik","dt":"","si":[],"st":[]},{"n":"Cenný balík","zp":"Posta","di":"CennyBalik","dt":"","si":[],"st":[]},{"n":"Obálka bez pruhu","zp":"Posta","di":"DoporucenaZasilka","dt":"","si":["Dodejka","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka bez pruhu, nevracet","zp":"Posta","di":"DoporucenaZasilka","dt":"","si":["Dodejka","NevracetVlozitDoSchranky","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka bez pruhu (standard)","zp":"Posta","di":"DoporucenaZasilkaStandard","dt":"","si":["Dodejka","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka bez pruhu,nevracet (standard)","zp":"Posta","di":"DoporucenaZasilkaStandard","dt":"","si":["Dodejka","NevracetVlozitDoSchranky","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s modrým pruhem","zp":"Posta","di":"DoporucenaZasilka","dt":"","si":["Dodejka","DoVlastnichRukou","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s modrým pruhem,nevracet","zp":"Posta","di":"DoporucenaZasilka","dt":"","si":["Dodejka","DoVlastnichRukou","NevracetVlozitDoSchranky","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s modrým pruhem (standard)","zp":"Posta","di":"DoporucenaZasilkaStandard","dt":"","si":["Dodejka","DoVlastnichRukou","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s modrým pruhem,nevracet (standard)","zp":"Posta","di":"DoporucenaZasilkaStandard","dt":"","si":["Dodejka","DoVlastnichRukou","NevracetVlozitDoSchranky","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s červeným pruhem","zp":"Posta","di":"DoporucenaZasilka","dt":"","si":["Dodejka","DoVlastnichRukouVyhradne","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s červeným pruhem,nevracet","zp":"Posta","di":"DoporucenaZasilka","dt":"","si":["Dodejka","DoVlastnichRukouVyhradne","NevracetVlozitDoSchranky","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s červeným pruhem (standard)","zp":"Posta","di":"DoporucenaZasilkaStandard","dt":"","si":["Dodejka","DoVlastnichRukouVyhradne","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Obálka s červeným pruhem, nevracet (standard)","zp":"Posta","di":"DoporucenaZasilkaStandard","dt":"","si":["Dodejka","DoVlastnichRukouVyhradne","NevracetVlozitDoSchranky","ZkraceniOdberniLhuty10Dni"],"st":["EkonomickeDoruceni"]},{"n":"Datová zpráva","zp":"DatovaSchranka","di":"","dt":"DZ","si":[],"st":["DorucitFikci"]},{"n":"Datová zpráva do vlastních rukou","zp":"DatovaSchranka","di":"","dt":"DZ","si":["DoVlastnichRukouVyhradne"],"st":["DorucitFikci"]},{"n":"Datová zpráva bez doručení fikcí","zp":"DatovaSchranka","di":"","dt":"DZ","si":[],"st":[]},{"n":"Datová zpráva do vlastních rukou bez doručení fikcí","zp":"DatovaSchranka","di":"","dt":"DZ","si":["DoVlastnichRukouVyhradne"],"st":[]},{"n":"Obyčejné psaní","zp":"Osobne","di":"ObycejnePsani","dt":"","si":[],"st":[]},{"n":"Zásilka s dodejkou","zp":"Osobne","di":"DoporucenaZasilka","dt":"","si":["Dodejka"],"st":[]},{"n":"Obálka s modrým pruhem","zp":"Osobne","di":"DoporucenaZasilka","dt":"","si":["Dodejka","DoVlastnichRukou"],"st":[]},{"n":"Obálka s červeným pruhem","zp":"Osobne","di":"DoporucenaZasilka","dt":"","si":["Dodejka","DoVlastnichRukouVyhradne"],"st":[]}];
+
+/* Zdrojové systémy píšou některé služby jinak než číselník DESÚ. */
+const SLUZBA_PREPIS = {
+  EkonomickeDorucovani: "EkonomickeDoruceni",
+  DoruceniFikci: "DorucitFikci",
+};
+const prepisSluzbu = s => SLUZBA_PREPIS[s] || s;
+
+/** Najde definovanou službu, která nejlépe odpovídá zásilce ve zdroji.
+
+    Shoda způsobu manipulace je podmínkou. Dál rozhoduje druh zásilky a potom
+    překryv doplňkových služeb; za službu navíc i za chybějící se strhává, aby
+    vyhrála ta nejtěsnější. Když způsob manipulace v číselníku není, vrací se
+    null a zásilka jde do protokolu — doplnit ji může jen ICZ v konfiguraci. */
+function najdiSluzbu(zi) {
+  const zp = txt(zi, "ZpusobManipulaceId");
+  const di = txt(zi, "DruhZasilkyId"), dt = txt(zi, "DruhZasilkyText");
+  const ps = dite(zi, "PostovniSluzby");
+  const zdroj = new Set([...(ps ? ps.children : [])]
+    .map(x => prepisSluzbu((x.textContent || "").trim())).filter(Boolean));
+  const kandidati = SLUZBY.filter(s => s.zp === zp);
+  if (!kandidati.length) return null;
+  let nej = null, nejSkore = -Infinity;
+  for (const s of kandidati) {
+    const sluzby = new Set([...s.si, ...s.st]);
+    let skore = 0;
+    if (di && s.di === di) skore += 100;
+    else if (di && s.di && s.di !== di) skore -= 60;
+    if (dt && s.dt === dt) skore += 100;
+    for (const x of zdroj) skore += sluzby.has(x) ? 10 : -4;
+    for (const x of sluzby) if (!zdroj.has(x)) skore -= 3;
+    // Zdroje o doručení fikcí nic neříkají, ale u datové schránky je fikce
+    // zákonný režim a „bez doručení fikcí" je výslovná výjimka. Tvrdit
+    // výjimku tam, kde o ní zdroj mlčí, by bylo víc než doplnění údaje.
+    if (zp === "DatovaSchranka" && !zdroj.has("DorucitFikci")
+        && s.st.includes("DorucitFikci")) skore += 5;
+    if (skore > nejSkore) { nejSkore = skore; nej = s; }
+  }
+  return nej;
+}
+
+/** Vypíše zásilkovou službu v pořadí, v jakém ji nese schéma. */
+function zapisSluzbu(s) {
+  let out = `            <v:ZpusobManipulaceId>${esc(s.zp)}</v:ZpusobManipulaceId>\n`;
+  if (s.si.length || s.st.length) {
+    out += "            <v:PostovniSluzby>\n"
+      + s.si.map(x => `              <v:PostovniSluzbaId>${esc(x)}</v:PostovniSluzbaId>\n`).join("")
+      + s.st.map(x => `              <v:PostovniSluzbaText>${esc(x)}</v:PostovniSluzbaText>\n`).join("")
+      + "            </v:PostovniSluzby>\n";
+  }
+  if (s.di) out += `            <v:DruhZasilkyId>${esc(s.di)}</v:DruhZasilkyId>\n`;
+  if (s.dt) out += `            <v:DruhZasilkyText>${esc(s.dt)}</v:DruhZasilkyText>\n`;
+  return out;
+}
+
 const VYRIZENI_ZPUSOB = "zaznamemNaDokumentu";
 const VYRIZENI_DATUM = "2025-12-31T23:59:59.000+01:00";
 const CAS_DORUCENI = "00:00:00.000+01:00";
-const PODACI_DENIK = "PODACI_DENIK";
+/* Identifikátor zdroje nese zkratku úřadu, ze kterého se migruje —
+   po migraci je pak na první pohled vidět, odkud dokument přišel. */
+const ZDROJ_ID = "MIGRACE_MD";
+const PODACI_DENIK = "PD";    // kód podacího deníku v eSpis G2 na DESÚ
 /* Autorizace událostí nese okamžik, kdy dávka vznikla — tedy teď. */
 const EXPORT_KDY = (() => {
   const d = new Date(), p = n => String(n).padStart(2, "0");
@@ -589,7 +657,7 @@ const EXPORT_KDY = (() => {
     + `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.000`
     + `${z}${p(Math.floor(Math.abs(o) / 60))}:${p(Math.abs(o) % 60)}`;
 })();
-const SPISOVY_PLAN = "SP2027_URU";
+const SPISOVY_PLAN = "SP_2026-12-15";   // aktuálně platný plán v DESÚ
 const ZPUSOB_VEDENI = "Priorace";
 
 let protokol = [];
@@ -778,7 +846,7 @@ async function zapisKomponentu(zapis, k, id, vlastnik) {
   await kopirujObsah(S.soubory.get(k.soubor), zapis, k.id);
   await zapis.pis("          </v:dmEncodedContent>\n          <v:Identifikator>\n"
     + `            <v:HodnotaID>${esc(k.id)}</v:HodnotaID>\n`
-    + "            <v:ZdrojID>MIGRACE</v:ZdrojID>\n          </v:Identifikator>\n"
+    + `            <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n          </v:Identifikator>\n`
     + "        </v:Soubor>\n      </v:ZalozeniSouboru>\n      <v:Autorizace>\n"
     + `        <v:provedlKdo>${esc(vlastnik)}</v:provedlKdo>\n`
     + `        <v:provedlKdy>${EXPORT_KDY}</v:provedlKdy>\n`
@@ -828,7 +896,7 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
   await zapis.pis(`    <v:DokumentPostoupeni UdalostId="${udalost}">\n`
     + "      <v:ProfilDokumentu>\n        <v:Identifikator>\n"
     + `          <v:HodnotaID>${esc(d.id)}</v:HodnotaID>\n`
-    + "          <v:ZdrojID>MIGRACE</v:ZdrojID>\n        </v:Identifikator>\n"
+    + `          <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n        </v:Identifikator>\n`
     + `        <v:Nazev>${esc(txt(p, "Nazev").slice(0, 100))}</v:Nazev>\n`
     + `        <v:CisloJednaci>${esc(d.cj)}</v:CisloJednaci>\n`
     + `        <v:SpisovaZnacka>${esc(znacka)}</v:SpisovaZnacka>\n`
@@ -859,7 +927,7 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
       + ` dmFileDescr="${esc(k.nazev)}" dmFinalniVerze="A">\n`
       + "            <v:Identifikator>\n"
       + `              <v:HodnotaID>${esc(k.id)}</v:HodnotaID>\n`
-      + "              <v:ZdrojID>MIGRACE</v:ZdrojID>\n"
+      + `              <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n`
       + "            </v:Identifikator>\n          </v:dmFileLink>\n").join("")
     + "        </v:OdkazyNaSoubory>\n"
     + `        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
@@ -931,9 +999,31 @@ async function zapisZasilky(zapis, p, znacka, o) {
         zpusob = "Posta";   // listinné vypravení, druh zásilky je doporučený dopis
         zapisProt(znacka, o, "ZpusobManipulaceId", "doplněno", "", zpusob);
       }
+      // Zásilka musí sednout na jednu z definovaných služeb eSpisu, jinak ji
+      // import odmítne. Zdroj nese jen část údajů, zbytek dodá definice.
+      const sluzba = najdiSluzbu(zi);
+      const puvodniDruh = txt(zi, "DruhZasilkyId") || txt(zi, "DruhZasilkyText");
+      const ps0 = dite(zi, "PostovniSluzby");
+      const puvodniSluzby = [...(ps0 ? ps0.children : [])]
+        .map(x => (x.textContent || "").trim()).filter(Boolean).join(", ");
       const dD = txt(zi, "DatumDoruceni"); let cD = txt(zi, "CasDoruceni");
-      let out = `        <v:${smer}>\n          <v:ZasilkaInfo>\n`
-        + `            <v:ZpusobManipulaceId>${esc(zpusob)}</v:ZpusobManipulaceId>\n`;
+      let out = `        <v:${smer}>\n          <v:ZasilkaInfo>\n`;
+      if (sluzba) {
+        out += zapisSluzbu(sluzba);
+        const bylo = [zpusob, puvodniDruh, puvodniSluzby].filter(Boolean).join(" | ");
+        const je = [sluzba.zp, sluzba.di || sluzba.dt,
+          [...sluzba.si, ...sluzba.st].join(", ")].filter(Boolean).join(" | ");
+        if (bylo !== je)
+          zapisProt(znacka, o, "zásilková služba",
+            `dohledána definice \u201e${sluzba.n}\u201c`, bylo, je);
+      } else {
+        // Způsob manipulace, který DESÚ v číselníku nemá. Nevymýšlet náhradu:
+        // doplnit ji může jedině ICZ v konfiguraci eSpisu.
+        out += `            <v:ZpusobManipulaceId>${esc(zpusob)}</v:ZpusobManipulaceId>\n`;
+        zapisProt(znacka, o, "zásilková služba",
+          "způsob manipulace není v číselníku DESÚ — musí doplnit ICZ",
+          zpusob, zpusob);
+      }
       if (smer === "Doruceni") {
         if (txt(zi, "StavZasilky"))
           zapisProt(znacka, o, "StavZasilky", "odebráno", txt(zi, "StavZasilky"), "");
@@ -963,7 +1053,7 @@ async function zapisZasilky(zapis, p, znacka, o) {
             + ` dmFileDescr="${esc(l.getAttribute("dmFileDescr") || "")}" dmFinalniVerze="A">\n`
             + "                <v:Identifikator>\n"
             + `                  <v:HodnotaID>${esc(txt(l, "Identifikator", "HodnotaID"))}</v:HodnotaID>\n`
-            + "                  <v:ZdrojID>MIGRACE</v:ZdrojID>\n"
+            + `                  <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n`
             + "                </v:Identifikator>\n              </v:dmFileLink>\n";
         out += "            </v:OdkazyNaSoubory>\n";
       }
@@ -985,7 +1075,7 @@ async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
   await zapis.pis(`    <v:SpisPostoupeni UdalostId="${udalost}">\n`
     + "      <v:ProfilSpisu>\n        <v:Identifikator>\n"
     + `          <v:HodnotaID>${esc(s.id)}</v:HodnotaID>\n`
-    + "          <v:ZdrojID>MIGRACE</v:ZdrojID>\n        </v:Identifikator>\n"
+    + `          <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n        </v:Identifikator>\n`
     + `        <v:Nazev>${esc(txt(p, "Nazev").slice(0, 100))}</v:Nazev>\n`
     + `        <v:SpisovaZnacka>${esc(s.znacka)}</v:SpisovaZnacka>\n`
     + `        <v:DatumCasVytvoreni>${esc(txt(p, "DatumCasVytvoreni"))}</v:DatumCasVytvoreni>\n`
@@ -1003,7 +1093,7 @@ async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
     + deti.map((d, i) => "          <v:DokumentIdVlozeny>\n"
       + "            <v:IdDokument>\n              <v:Identifikator>\n"
       + `                <v:HodnotaID>${esc(d.id)}</v:HodnotaID>\n`
-      + "                <v:ZdrojID>MIGRACE</v:ZdrojID>\n"
+      + `                <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n`
       + "              </v:Identifikator>\n            </v:IdDokument>\n"
       + `            <v:PoradiVeSpisu>${i + 1}</v:PoradiVeSpisu>\n`
       + "            <v:StavZarazeniDoSpisu>Vlozen</v:StavZarazeniDoSpisu>\n"
