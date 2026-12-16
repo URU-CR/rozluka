@@ -516,7 +516,8 @@ el("vDavka").onchange = async e => {
       || doc.getElementsByTagName("SlozkaHistorie").length) zAtheny++;
     for (const p of vse(k, "ProfilSpisu")) {
       const id = txt(p, "Identifikator", "HodnotaID");
-      if (id) S.spisy.set(id, { id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka") });
+      if (id) S.spisy.set(id, { id, prvek: p, soubor: f.name,
+        znacka: txt(p, "SpisovaZnacka"), cj: txt(p, "CisloJednaci") });
     }
     for (const p of vse(k, "ProfilDokumentu")) {
       const id = txt(p, "Identifikator", "HodnotaID");
@@ -574,8 +575,17 @@ function cisloCJ(cj) {
   const m = /(\d+)\s*$/.exec(cj || "");
   return m ? +m[1] : Number.MAX_SAFE_INTEGER;
 }
+/** Dokumenty patřící do spisu.
+
+    Primárně podle spisové značky. Od prosincové dávky ale Ginis uvádí na
+    dokumentu značku ve vlastním tvaru (MD-5918/2026-910/1) místo značky
+    spisu (MD/5918/2026/910), takže shoda nenastane a spis by se vyrobil
+    prázdný. Vazba v datech přesto je: číslo jednací dokumentu začíná číslem
+    jednacím spisu a pokračuje lomítkem a pořadím. */
 function detiSpisu(s) {
-  return [...S.dokumenty.values()].filter(d => d.znacka === s.znacka)
+  const pref = (s.cj || s.znacka) ? `${s.cj || s.znacka}/` : null;
+  return [...S.dokumenty.values()].filter(d => d.znacka === s.znacka
+      || (pref && (d.cj || "").startsWith(pref)))
     .sort((a, b) => cisloCJ(a.cj) - cisloCJ(b.cj)
       || txt(a.prvek, "DatumCasVytvoreni").localeCompare(txt(b.prvek, "DatumCasVytvoreni"))
       || a.cj.localeCompare(b.cj, "cs"));
@@ -1446,7 +1456,13 @@ async function zkontrolujVystup(dir) {
       const s = [...u.getElementsByTagNameNS(NS, "Soubor")][0];
       return s ? txt(s, "Identifikator", "HodnotaID") : "";
     }).filter(Boolean));
-    if (spisy.length !== 1) nalezy.push(`${f.name}: souborů na spis má být jeden, je ${spisy.length}`);
+    if (spisy.length !== 1) nalezy.push(`${f.name}: souborů na spis má být jeden, je ${spisy.length}`)
+    // Spis bez dokumentů skoro vždy znamená, že se dokumenty nenapojily —
+    // typicky proto, že původce změnil tvar značky nebo čísla jednacího.
+    // Dávka by vypadala hotová a přitom by v ní nebylo nic.
+    if (!doc.getElementsByTagNameNS(NS, "DokumentPostoupeni").length)
+      nalezy.push(`${f.name}: spis neobsahuje žádný dokument — zkontrolujte, `
+        + "jestli se dokumenty napojily na spis");
     for (const d of dok) {
       const cj = txt(d, "CisloJednaci");
       if (!txt(d, "VecnaSkupina", "SpisovyZnak")) nalezy.push(`${cj}: chybí věcná skupina`);
