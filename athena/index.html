@@ -670,7 +670,14 @@ function predvyplnVlastniky() {
       S.puvodVlastnika.set(v, "spárováno podle kódu funkčního místa");
       p++; continue;
     }
-    const kod = S.rozhodnutiVlastnik.has(v) ? null : podleJadra.get(jadroJmena(v));
+    // Ginis od prosincové dávky uvádí vlastníka doménovým loginem
+    // (mds\\jmeno.prijmeni). Jméno se z něj vyloupne a páruje se stejně.
+    const zLoginu = /\\|^[\w-]+\.[\w-]+$/.test(v)
+      ? v.split("\\").pop().replace(/[._-]+/g, " ")
+      : "";
+    const kod = S.rozhodnutiVlastnik.has(v) ? null
+      : (podleJadra.get(jadroJmena(v))
+        || (zLoginu ? podleJadra.get(jadroJmena(zLoginu)) : null));
     if (kod) {
       S.rozhodnutiVlastnik.set(v, kod);
       S.puvodVlastnika.set(v, "spárováno podle jména");

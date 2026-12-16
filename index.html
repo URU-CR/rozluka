@@ -903,7 +903,14 @@ function predvyplnVlastniky() {
       S.puvodVlastnika.set(v, "spárováno podle kódu funkčního místa");
       p++; continue;
     }
-    const kod = S.rozhodnutiVlastnik.has(v) ? null : podleJadra.get(jadroJmena(v));
+    // Ginis od prosincové dávky uvádí vlastníka doménovým loginem
+    // (mds\\jmeno.prijmeni). Jméno se z něj vyloupne a páruje se stejně.
+    const zLoginu = /\\|^[\w-]+\.[\w-]+$/.test(v)
+      ? v.split("\\").pop().replace(/[._-]+/g, " ")
+      : "";
+    const kod = S.rozhodnutiVlastnik.has(v) ? null
+      : (podleJadra.get(jadroJmena(v))
+        || (zLoginu ? podleJadra.get(jadroJmena(zLoginu)) : null));
     if (kod) {
       S.rozhodnutiVlastnik.set(v, kod);
       S.puvodVlastnika.set(v, "spárováno podle jména");
@@ -958,11 +965,26 @@ function datumVyrizeni(d) {
     const den = (txt(zi, "DatumDoruceni") || txt(zi, "DatumVypraveni")).slice(0, 10);
     if (den && den > nej) nej = den;
   }
+  // Od prosincové dávky původce datum vyřízení uvádí. Jeho údaj má přednost
+  // před čímkoli, co bychom odvodili — odvozovat se smí jen to, co chybí.
+  const zeZdroje = txt(d.prvek, "Vyrizeni", "DatumCasVyrizeni");
+  if (zeZdroje) {
+    // eSpis při importu kontroluje, že vyřízení následuje až po doručení všech
+    // vypravených zásilek. Když to datum původce nesplňuje, import spadne —
+    // pro účely testování se srovná, ale do protokolu jde výrazný záznam,
+    // protože je to zásah do dat úřadu, ne doplnění chybějícího údaje.
+    if (!nej || zeZdroje.slice(0, 10) >= nej)
+      return { datum: zeZdroje, odvozene: false, zdroj: "ze zdrojové dávky" };
+    return { datum: nej + "T23:59:59.000+01:00", odvozene: true,
+      zdroj: `SROVNÁNO podle pravidla ICZ — původce uvádí `
+        + `${zeZdroje.slice(0, 10)}, což předchází doručení ${nej}` };
+  }
   if (nej) {
     const kand = nej + "T23:59:59.000+01:00";
-    if (kand > vytvoreno) return { datum: kand, odvozene: true };
+    if (kand > vytvoreno) return { datum: kand, odvozene: true,
+      zdroj: "doručení zásilek" };
   }
-  return { datum: oSekunduPozdeji(vytvoreno), odvozene: false };
+  return { datum: oSekunduPozdeji(vytvoreno), odvozene: false, zdroj: "" };
 }
 
 el("tlZapis").onclick = async () => {
@@ -1157,14 +1179,17 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
   const p = d.prvek, o = d.cj || d.id;
   const vytvoreno = txt(p, "DatumCasVytvoreni");
   const v = datumVyrizeni(d), vyrizeno = v.datum;
+  // Způsob vyřízení také nově přichází ze zdroje; doplňuje se, jen když chybí.
+  const zpusobVyr = txt(p, "Vyrizeni", "ZpusobVyrizeni") || VYRIZENI_ZPUSOB;
   zapisProt(znacka, o, "VecnaSkupina", "doplněno", "", `${SPISOVY_PLAN}/${znak}`);
   zapisProt(znacka, o, "PodaciDenik", "doplněno", "", PODACI_DENIK);
   zapisProt(znacka, o, "PodaciDenikPoradi", "doplněno", "", String(poradi), true);
   zapisProt(znacka, o, "VlastniKdo", "přemapováno", d.vlastnik, vlastnik);
   if (!txt(p, "Vyrizeni", "DatumCasVyrizeni"))
     zapisProt(znacka, o, "Vyrizeni",
-      v.odvozene ? "odvozeno z doručení zásilek" : "doplněno", "",
-      `${VYRIZENI_ZPUSOB} / ${vyrizeno}`, !v.odvozene);
+      v.zdroj ? (v.odvozene ? "odvozeno z " + v.zdroj : "převzato " + v.zdroj)
+        : "doplněno", "",
+      `${zpusobVyr} / ${vyrizeno}`, !v.odvozene);
 
   await zapis.pis(`    <v:DokumentPostoupeni UdalostId="${udalost}">\n`
     + "      <v:ProfilDokumentu>\n        <v:Identifikator>\n"
@@ -1218,7 +1243,7 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
     + "        </v:OdkazyNaSoubory>\n"
     + `        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
     + "        <v:StavDokumentu>vyrizen</v:StavDokumentu>\n        <v:Vyrizeni>\n"
-    + `          <v:ZpusobVyrizeni>${VYRIZENI_ZPUSOB}</v:ZpusobVyrizeni>\n`
+    + `          <v:ZpusobVyrizeni>${esc(zpusobVyr)}</v:ZpusobVyrizeni>\n`
     + `          <v:DatumCasVyrizeni>${esc(vyrizeno)}</v:DatumCasVyrizeni>\n`
     + "        </v:Vyrizeni>\n      </v:ProfilDokumentu>\n      <v:Autorizace>\n"
     + `        <v:provedlKdo>${esc(vlastnik)}</v:provedlKdo>\n`
