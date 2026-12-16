@@ -622,6 +622,7 @@ el("vDavka").onchange = async e => {
     + `${S.dokumenty.size} dokumentů · ${S.komponenty.size} komponent`, "ok");
   el("k2").classList.add("hotovo");
   el("k3").hidden = false; el("k4").hidden = false;
+  nactiRozhodnuti();
   predvyplnZnaky();
   predvyplnVlastniky();
   kresliRozhodnuti();
@@ -633,8 +634,8 @@ el("vDavka").onchange = async e => {
     odvodit nedá a musí se vybrat podle toho, o jakou stavbu jde. */
 /** Srovnání jmen přes tituly, poznámky a diakritiku.
 
-    Athena uvádí vlastníka tak, jak se jmenuje pozice — většinou plným jménem
-    s titulem, občas s provozní poznámkou („(jméno odstraněno)").
+    Zdroj uvádí vlastníka tak, jak se jmenuje pozice — většinou plným jménem
+    s titulem, občas s provozní poznámkou na konci (typicky „UKONČIT").
     ESPIS má tentýž tvar v prvku nazev, ale bez poznámky. Porovnává se proto
     jádro jména: slova bez titulů, bez poznámek a bez diakritiky. */
 const TITULY = /\b(ing|mgr|bc|mudr|judr|phdr|rndr|arch|phd|mba|mpa|dis|csc|drsc|doc|prof)\b/gi;
@@ -645,21 +646,6 @@ function jadroJmena(s) {
     .replace(/[^A-Za-z ]+/g, " ").toLowerCase().split(/\s+/)
     .filter(Boolean).sort().join(" ");
 }
-
-/* Pozice, které nejsou jméno člověka a samy se spárovat nedají.
-
-   „Sekretariát 83" je v číselníku MMR sdílená pozice Odboru stavebně
-   správního bez přiřazeného pracovníka — pracovalo pod ní deset lidí, takže
-   z dat nevyplývá, komu má agenda v ÚRÚ připadnout. Rozhodl o tom Aleš:
-   všechno jde na (jméno odstraněno). „Vedoucí 831" je tatáž osoba podle
-   číselníku Pozice.csv od MMR.
-
-   Vede se tu jméno, ne kód funkčního místa: kód se dohledá přes ESPIS stejně
-   jako u ostatních, takže změna organizační struktury to nerozbije. */
-const VLASTNIK_RUCNE = {
-  "Sekretariát 83": "(jméno odstraněno)",
-  "Vedoucí 831": "(jméno odstraněno)",
-};
 
 /** Předvyplní vlastníky: vlastníka z Atheny spáruje s funkčním místem ÚRÚ
     podle jména pracovníka v ESPIS. Pozice, která není jméno člověka
@@ -683,15 +669,6 @@ function predvyplnVlastniky() {
       S.rozhodnutiVlastnik.set(v, kody.get(v.trim().toLowerCase()));
       S.puvodVlastnika.set(v, "spárováno podle kódu funkčního místa");
       p++; continue;
-    }
-    const rucne = VLASTNIK_RUCNE[v.trim()];
-    if (!S.rozhodnutiVlastnik.has(v) && rucne) {
-      const k = podleJadra.get(jadroJmena(rucne));
-      if (k) {
-        S.rozhodnutiVlastnik.set(v, k);
-        S.puvodVlastnika.set(v, `rozhodnuto ručně: ${rucne}`);
-        p++; continue;
-      }
     }
     const kod = S.rozhodnutiVlastnik.has(v) ? null : podleJadra.get(jadroJmena(v));
     if (kod) {
@@ -882,6 +859,34 @@ function kresliRozhodnuti() {
   overRozhodnuti();
 }
 
+/* Rozhodnutí si pamatuje prohlížeč.
+
+   Zatřídění spisů a přiřazení vlastníků jsou rozhodnutí úřadu, ne nastavení
+   nástroje — do kódu nepatří, protože stránka je veřejně dostupná a nesla by
+   pak jména zaměstnanců. Zůstávají proto ve vašem prohlížeči na tomhle
+   počítači a nikam se neposílají. Přenést je jinam jde tlačítkem
+   „Uložit rozhodnutí…". Každý zdroj má vlastní sadu. */
+// Klíč se skládá až za běhu — ZDROJ_ID je definované níž v souboru.
+const klicRoz = () => `rozluka.rozhodnuti.${ZDROJ_ID}`;
+
+function ulozRozhodnuti() {
+  try {
+    localStorage.setItem(klicRoz(), JSON.stringify({
+      znaky: Object.fromEntries(S.rozhodnutiZnak),
+      vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
+    }));
+  } catch (e) { /* úložiště nemusí být k dispozici, nevadí */ }
+}
+
+function nactiRozhodnuti() {
+  try {
+    const u = JSON.parse(localStorage.getItem(klicRoz()) || "null");
+    if (!u) return;
+    S.rozhodnutiZnak = new Map(Object.entries(u.znaky || {}));
+    S.rozhodnutiVlastnik = new Map(Object.entries(u.vlastnici || {}));
+  } catch (e) { /* totéž */ }
+}
+
 function overRozhodnuti() {
   const vlastnici = [...el("tabVlastnici").querySelectorAll(".vlastnikFM")];
   const platne = new Set(S.fm.map(f => f.kod));
@@ -896,6 +901,7 @@ function overRozhodnuti() {
           + `${S.predvyplneno.k} k rozhodnutí — projděte je`
         : "všechna rozhodnutí jsou doplněná"), chybi ? "chyba" : "ok");
   el("k3").classList.toggle("hotovo", chybi === 0);
+  ulozRozhodnuti();
 }
 
 el("vychoziZnak").onchange = () => kresliRozhodnuti();

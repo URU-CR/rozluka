@@ -558,6 +558,7 @@ el("vDavka").onchange = async e => {
     + `${S.dokumenty.size} dokumentů · ${S.komponenty.size} komponent`, "ok");
   el("k2").classList.add("hotovo");
   el("k3").hidden = false; el("k4").hidden = false;
+  nactiRozhodnuti();
   predvyplnZnaky();
   predvyplnVlastniky();
   kresliRozhodnuti();
@@ -706,6 +707,34 @@ function kresliRozhodnuti() {
   overRozhodnuti();
 }
 
+/* Rozhodnutí si pamatuje prohlížeč.
+
+   Zatřídění spisů a přiřazení vlastníků jsou rozhodnutí úřadu, ne nastavení
+   nástroje — do kódu nepatří, protože stránka je veřejně dostupná a nesla by
+   pak jména zaměstnanců. Zůstávají proto ve vašem prohlížeči na tomhle
+   počítači a nikam se neposílají. Přenést je jinam jde tlačítkem
+   „Uložit rozhodnutí…". Každý zdroj má vlastní sadu. */
+// Klíč se skládá až za běhu — ZDROJ_ID je definované níž v souboru.
+const klicRoz = () => `rozluka.rozhodnuti.${ZDROJ_ID}`;
+
+function ulozRozhodnuti() {
+  try {
+    localStorage.setItem(klicRoz(), JSON.stringify({
+      znaky: Object.fromEntries(S.rozhodnutiZnak),
+      vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
+    }));
+  } catch (e) { /* úložiště nemusí být k dispozici, nevadí */ }
+}
+
+function nactiRozhodnuti() {
+  try {
+    const u = JSON.parse(localStorage.getItem(klicRoz()) || "null");
+    if (!u) return;
+    S.rozhodnutiZnak = new Map(Object.entries(u.znaky || {}));
+    S.rozhodnutiVlastnik = new Map(Object.entries(u.vlastnici || {}));
+  } catch (e) { /* totéž */ }
+}
+
 function overRozhodnuti() {
   const vlastnici = [...el("tabVlastnici").querySelectorAll(".vlastnikFM")];
   const platne = new Set(S.fm.map(f => f.kod));
@@ -720,6 +749,7 @@ function overRozhodnuti() {
           + `${S.predvyplneno.k} k rozhodnutí — projděte je`
         : "všechna rozhodnutí jsou doplněná"), chybi ? "chyba" : "ok");
   el("k3").classList.toggle("hotovo", chybi === 0);
+  ulozRozhodnuti();
 }
 
 el("vychoziZnak").onchange = () => kresliRozhodnuti();
@@ -837,8 +867,8 @@ const ZPUSOB_VEDENI = "Priorace";
 
 /** Srovnání jmen přes tituly, poznámky a diakritiku.
 
-    Athena uvádí vlastníka tak, jak se jmenuje pozice — většinou plným jménem
-    s titulem, občas s provozní poznámkou („(jméno odstraněno)").
+    Zdroj uvádí vlastníka tak, jak se jmenuje pozice — většinou plným jménem
+    s titulem, občas s provozní poznámkou na konci (typicky „UKONČIT").
     ESPIS má tentýž tvar v prvku nazev, ale bez poznámky. Porovnává se proto
     jádro jména: slova bez titulů, bez poznámek a bez diakritiky. */
 const TITULY = /\b(ing|mgr|bc|mudr|judr|phdr|rndr|arch|phd|mba|mpa|dis|csc|drsc|doc|prof)\b/gi;
