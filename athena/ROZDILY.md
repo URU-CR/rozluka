@@ -19,8 +19,8 @@ obou verzí.
 | 8b | Dokument **bez** digitální komponenty (19 z 397): nulování počtu listů z něj dělá prázdný záznam | oprava do obou | hotovo — počty listů se ponechají, forma dokumentu k potvrzení ICZ |
 | 9 | `DoplnujiciData` se po vydolování zahazují | — | **řeší writer už dnes**, píše jen rozšíření ICZ |
 | 9b | Datumy Atheny jsou bez časové zóny, eSpis je chce s posunem | vlastnost zdroje | hotovo |
-| 11 | Zatřídění se předvyplní z převodníku MMR → ÚRÚ (152 položek, pochází z generátoru spisového plánu ÚRÚ) | oprava do obou — Ginis potřebuje totéž pro MD a MPO | hotovo — 70 z 95 spisů automaticky |
-| 12 | Vlastník se páruje na funkční místo ÚRÚ podle jména pracovníka v ESPIS, přes tituly a provozní poznámky | oprava do obou | hotovo — 6 z 10 vlastníků, 134 z 397 dokumentů |
+| 11 | Zatřídění se předvyplní z převodníku (Athena: MMR, 152 položek; Ginis: všechny zdrojové plány, 308 kódů, předvyplní jen jednoznačné) | přeneseno do obou | hotovo |
+| 12 | Vlastník se páruje na funkční místo ÚRÚ podle kódu, jinak podle jména pracovníka v ESPIS (přes tituly a poznámky); hledání v nabídce psaním příjmení; potvrzení výchozí skupiny jedním klikem | přeneseno do obou | hotovo |
 | 10 | Více podacích deníků na dokumentech (`83`, `ADMIN`, `OÚSS`, `OLP`, `OKM`, `OKO`) | vlastnost zdroje | čeká na MMR |
 
 | 13 | `ZdrojID` nese zkratku úřadu (`MIGRACE_MD` × `MIGRACE_MMR`), aby byl po migraci vidět původ | vlastnost zdroje | hotovo |

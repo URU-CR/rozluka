@@ -594,7 +594,15 @@ function predvyplnVlastniky() {
   const zdrojovi = new Set([...S.dokumenty.values()].map(d => d.vlastnik)
     .concat([...S.spisy.values()].map(s => s.vlastnik)).filter(Boolean));
   let p = 0, n = 0;
+  // Zdroj může vlastníka nést rovnou kódem funkčního místa — pak není co
+  // hledat a kód se jen ověří proti číselníku.
+  const kody = new Map(S.fm.map(f => [f.kod.toLowerCase(), f.kod]));
   for (const v of zdrojovi) {
+    if (!S.rozhodnutiVlastnik.has(v) && kody.has(v.trim().toLowerCase())) {
+      S.rozhodnutiVlastnik.set(v, kody.get(v.trim().toLowerCase()));
+      S.puvodVlastnika.set(v, "spárováno podle kódu funkčního místa");
+      p++; continue;
+    }
     const kod = S.rozhodnutiVlastnik.has(v) ? null : podleJadra.get(jadroJmena(v));
     if (kod) {
       S.rozhodnutiVlastnik.set(v, kod);
