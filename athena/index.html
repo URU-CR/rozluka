@@ -965,8 +965,12 @@ const prepisSluzbu = s => SLUZBA_PREPIS[s] || s;
     překryv doplňkových služeb; za službu navíc i za chybějící se strhává, aby
     vyhrála ta nejtěsnější. Když způsob manipulace v číselníku není, vrací se
     null a zásilka jde do protokolu — doplnit ji může jen ICZ v konfiguraci. */
-function najdiSluzbu(zi) {
-  const zp = txt(zi, "ZpusobManipulaceId");
+function najdiSluzbu(zi, zpusob) {
+  // Způsob manipulace se bere z toho, co se opravdu zapíše — zdroj ho může
+  // mít prázdný a výš se doplňuje. Dřív se četl rovnou z prvku, takže se
+  // u takové zásilky nenašla žádná definice a do dávky šla zásilka, která
+  // na žádnou definovanou službu nesedne. Přesně to ICZ zakazuje.
+  const zp = zpusob || txt(zi, "ZpusobManipulaceId");
   const di = txt(zi, "DruhZasilkyId"), dt = txt(zi, "DruhZasilkyText");
   const ps = dite(zi, "PostovniSluzby");
   const zdroj = new Set([...(ps ? ps.children : [])]
@@ -1439,7 +1443,7 @@ async function zapisZasilky(zapis, p, znacka, o) {
       }
       // Zásilka musí sednout na jednu z definovaných služeb eSpisu, jinak ji
       // import odmítne. Zdroj nese jen část údajů, zbytek dodá definice.
-      const sluzba = najdiSluzbu(zi);
+      const sluzba = najdiSluzbu(zi, zpusob);
       const puvodniDruh = txt(zi, "DruhZasilkyId") || txt(zi, "DruhZasilkyText");
       const ps0 = dite(zi, "PostovniSluzby");
       const puvodniSluzby = [...(ps0 ? ps0.children : [])]
