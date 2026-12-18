@@ -100,6 +100,7 @@ se neodesílají.</p>
     <input type="file" id="vDavka" multiple webkitdirectory>
   </div>
   <div class="stav" id="s2"></div>
+  <div id="kontrolaZdroje" style="margin-left:30px;margin-top:10px" hidden></div>
 </section>
 
 <!-- 3 -->
@@ -563,6 +564,7 @@ el("vDavka").onchange = async e => {
   predvyplnZnaky();
   predvyplnVlastniky();
   kresliRozhodnuti();
+  vypisKontroluZdroje();
 };
 
 /* ============================================================= rozhodnutí */
@@ -589,6 +591,142 @@ function detiSpisu(s) {
     .sort((a, b) => cisloCJ(a.cj) - cisloCJ(b.cj)
       || txt(a.prvek, "DatumCasVytvoreni").localeCompare(txt(b.prvek, "DatumCasVytvoreni"))
       || a.cj.localeCompare(b.cj, "cs"));
+}
+
+/* ============================ kontrola zdrojové dávky před transformací
+
+   Shrnuje všechno, co ICZ postupně vytkla u dávek z MD a MMR, a dělí to na
+   dvě hromádky. Levá je naše práce — rozdíly mezi Ginisem a eSpisem a
+   přetřídění číselníků, se kterými původce nemůže nic udělat. Pravá jsou
+   chybějící nebo rozporná data, která opravit umí jedině on.
+
+   Smysl toho dělení je praktický: původci se posílá jen pravá hromádka.
+   Seznam, kde je většina věcí, se kterými nemůže pohnout, nikdo nepřečte. */
+
+function kontrolaZdroje() {
+  const puvodce = [], my = [];
+  const pridej = (kam, kde, co) => kam.push({ kde, co });
+
+  // --- co musí opravit původce ---
+  for (const d of S.dokumenty.values()) {
+    const kde = d.cj || d.id;
+    const p = d.prvek;
+    const stav = txt(p, "StavDokumentu");
+    const vyr = txt(p, "Vyrizeni", "DatumCasVyrizeni");
+    if (!txt(p, "DatumCasVytvoreni")) pridej(puvodce, kde, "chybí datum vzniku");
+    if (!txt(p, "Nazev")) pridej(puvodce, kde, "chybí název");
+    if (!d.cj) pridej(puvodce, kde, "chybí číslo jednací");
+
+    // Vlastník: u Atheny se dá dohledat z historie, u Ginisu ne.
+    if (!d.vlastnik) pridej(puvodce, kde, "chybí vlastník (VlastniKdo)");
+
+    if (/vyriz|uzavr/.test(stav) && !vyr)
+      pridej(puvodce, kde, `stav „${stav}“, ale chybí datum vyřízení`);
+
+    let posl = "";
+    for (const z of p.getElementsByTagNameNS(NS, "ZasilkaInfo")) {
+      const dd = (txt(z, "DatumDoruceni") || "").slice(0, 10);
+      if (dd && dd > posl) posl = dd;
+    }
+    if (vyr && posl && vyr.slice(0, 10) < posl)
+      pridej(puvodce, kde, `datum vyřízení ${vyr.slice(0, 10)} předchází `
+        + `doručení poslední zásilky ${posl}`);
+
+    const ods = dite(p, "OdkazyNaSoubory");
+    for (const l of (ods ? ods.children : [])) {
+      const id = txt(l, "Identifikator", "HodnotaID");
+      if (id && !S.komponenty.has(id))
+        pridej(puvodce, kde, `komponenta ${id} `
+          + `(${l.getAttribute("dmFileDescr") || "bez názvu"}) je odkazovaná, `
+          + "ale v dávce není");
+    }
+    for (const a of p.getElementsByTagNameNS(NS, "AdresaPostovni")) {
+      // Prvky se jmenují PopisneCislo a OrientacniCislo. Při prvním pokusu
+      // jsem je hledal pod obrácenými názvy a kontrola hlásila jako vadnou
+      // každou adresu v dávce.
+      if (txt(a, "Obec") && !txt(a, "PopisneCislo") && !txt(a, "OrientacniCislo"))
+        pridej(puvodce, kde, `adresa v obci ${txt(a, "Obec")} nemá číslo popisné`);
+    }
+  }
+  for (const s of S.spisy.values()) {
+    if (!detiSpisu(s).length)
+      pridej(puvodce, s.znacka || s.id, "spis neobsahuje žádný dokument");
+  }
+
+  // --- co opravíme my při transformaci ---
+  const pocty = { main: 0, meta: 0, dorucenka: 0, bezZpusobu: 0, listy: 0,
+    bezSluzby: 0, bezZony: 0, neznamyZnak: 0 };
+  for (const d of S.dokumenty.values()) {
+    const p = d.prvek;
+    const ods = dite(p, "OdkazyNaSoubory");
+    let main = 0;
+    for (const l of (ods ? ods.children : [])) {
+      const mt = l.getAttribute("dmFileMetaType") || "";
+      const jm = l.getAttribute("dmFileDescr") || "";
+      if (mt === "main") main++;
+      if (mt === "meta") pocty.meta++;
+      if (mt !== "dorucenka" && /dorucenka/i.test(jm)) pocty.dorucenka++;
+    }
+    if (main > 1) pocty.main++;
+    if (main >= 1 && +(txt(p, "PocetListu") || 0) > 0) pocty.listy++;
+    const vz = txt(p, "DatumCasVytvoreni");
+    if (vz && !/[+-]\d{2}:\d{2}$|Z$/.test(vz)) pocty.bezZony++;
+    for (const z of p.getElementsByTagNameNS(NS, "ZasilkaInfo")) {
+      const zp = txt(z, "ZpusobManipulaceId");
+      if (!zp) pocty.bezZpusobu++;
+      else if (!najdiSluzbu(z, zp)) pocty.bezSluzby++;
+    }
+  }
+  for (const s of S.spisy.values()) {
+    const zn = txt(s.prvek, "VecnaSkupina", "SpisovyZnak");
+    if (zn && !S.rozhodnutiZnak.has(s.znacka)) pocty.neznamyZnak++;
+  }
+  const popisy = [
+    [pocty.main, "dokumentů má víc než jednu hlavní komponentu — ponecháme jednu"],
+    [pocty.meta, "komponent s metatypem meta — převedeme na přílohu"],
+    [pocty.dorucenka, "doručenek bez metatypu dorucenka — přeznačíme"],
+    [pocty.bezZpusobu, "zásilek bez způsobu manipulace — doplníme"],
+    [pocty.bezSluzby, "zásilek nesedne na číselník služeb DESÚ — dohledáme definici"],
+    [pocty.listy, "dokumentů má digitální komponentu i počet listů — vynulujeme"],
+    [pocty.bezZony, "datumů bez časové zóny — doplníme posun"],
+    [pocty.neznamyZnak, "spisů čeká na zatřídění do plánu ÚRÚ"],
+  ];
+  for (const [n, t] of popisy) if (n) pridej(my, String(n), t);
+  return { puvodce, my };
+}
+
+function vypisKontroluZdroje() {
+  const vse = kontrolaZdroje();
+  const videno = new Set();
+  const puvodce = vse.puvodce.filter(x => {
+    const k = `${x.kde}|${x.co}`;
+    if (videno.has(k)) return false;
+    videno.add(k); return true;
+  });
+  const my = vse.my;
+  S.nalezyPuvodce = puvodce;
+  const radek = (x, mono) => `<li>${mono ? `<span class="mono">${esc(x.kde)}</span> — ` : `<strong>${esc(x.kde)}</strong> `}${esc(x.co)}</li>`;
+  el("kontrolaZdroje").hidden = false;
+  el("kontrolaZdroje").innerHTML =
+    "<h3 style=\"margin-left:0\">Co opravíme při transformaci</h3>"
+    + (my.length ? `<ul class="n">${my.map(x => radek(x, false)).join("")}</ul>`
+      : '<p class="n">nic, dávka je v tomto ohledu čistá</p>')
+    + `<h3 style="margin-left:0">Co může opravit jen původce `
+    + `<span class="${puvodce.length ? "vr" : ""}">(${puvodce.length})</span></h3>`
+    + (puvodce.length
+      ? `<ul class="n">${puvodce.slice(0, 50).map(x => radek(x, true)).join("")}`
+        + (puvodce.length > 50 ? `<li>…a dalších ${puvodce.length - 50}</li>` : "")
+        + "</ul><button class=\"tl\" id=\"tlNalezy\">Uložit nálezy pro původce…</button>"
+      : '<p class="n">nic — dávka je po stránce dat v pořádku</p>');
+  if (puvodce.length) el("tlNalezy").onclick = () => {
+    const csv = "\ufeff" + ['"Objekt";"Nález"']
+      .concat(puvodce.map(x => `"${x.kde.replace(/"/g, '""')}";"${x.co.replace(/"/g, '""')}"`))
+      .join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = "nalezy_pro_puvodce.csv";
+    a.click();
+  };
 }
 
 function kresliRozhodnuti() {
