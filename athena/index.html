@@ -1120,6 +1120,28 @@ const SLUZBA_PREPIS = {
 };
 const prepisSluzbu = s => SLUZBA_PREPIS[s] || s;
 
+/* Způsoby manipulace, které v číselníku DESÚ nejsou, ale ve zdrojích se
+   vyskytují. Náhradu určila ICZ 18. 12.: kurýra i fax nahradit osobním
+   doručením obyčejného psaní, elektronickou poštu ponechat — tu G2 pozná
+   sama a žádný druh zásilky ani poštovní službu k ní nepřipojuje. */
+const ZPUSOB_NAHRADA = {
+  Kuryr: { zp: "Osobne", di: "ObycejnePsani" },
+  Fax: { zp: "Osobne", di: "ObycejnePsani" },
+  EPodatelnaMail: { zp: "EPodatelnaMail", di: "" },
+  ElektronickaPosta: { zp: "ElektronickaPosta", di: "" },
+};
+
+/** Náhradní definice služby pro způsob, který číselník DESÚ nezná. Vrací
+    stejný tvar jako najdiSluzbu, aby se dál zacházelo stejně. */
+function nahradniSluzba(zpusob) {
+  const n = ZPUSOB_NAHRADA[zpusob];
+  if (!n) return null;
+  const zDefinic = SLUZBY.find(s => s.zp === n.zp && (s.di || "") === n.di
+    && !s.si.length && !s.st.length);
+  return zDefinic || { n: `náhrada za ${zpusob}`, zp: n.zp, di: n.di,
+    dt: "", si: [], st: [] };
+}
+
 /** Najde definovanou službu, která nejlépe odpovídá zásilce ve zdroji.
 
     Shoda způsobu manipulace je podmínkou. Dál rozhoduje druh zásilky a potom
@@ -1160,11 +1182,15 @@ function najdiSluzbu(zi, zpusob) {
 /** Vypíše zásilkovou službu v pořadí, v jakém ji nese schéma. */
 function zapisSluzbu(s) {
   let out = `            <v:ZpusobManipulaceId>${esc(s.zp)}</v:ZpusobManipulaceId>\n`;
+  // PostovniSluzby je ve schématu povinný prvek, i když žádná služba
+  // definovaná není — pak se píše prázdný. Na to upozornila ICZ u Atheny.
   if (s.si.length || s.st.length) {
     out += "            <v:PostovniSluzby>\n"
       + s.si.map(x => `              <v:PostovniSluzbaId>${esc(x)}</v:PostovniSluzbaId>\n`).join("")
       + s.st.map(x => `              <v:PostovniSluzbaText>${esc(x)}</v:PostovniSluzbaText>\n`).join("")
       + "            </v:PostovniSluzby>\n";
+  } else {
+    out += "            <v:PostovniSluzby />\n";
   }
   if (s.di) out += `            <v:DruhZasilkyId>${esc(s.di)}</v:DruhZasilkyId>\n`;
   if (s.dt) out += `            <v:DruhZasilkyText>${esc(s.dt)}</v:DruhZasilkyText>\n`;
@@ -1176,7 +1202,14 @@ const VYRIZENI_DATUM = "2025-12-31T23:59:59.000+01:00";
 const CAS_DORUCENI = "00:00:00.000+01:00";
 /* Identifikátor zdroje nese zkratku úřadu, ze kterého se migruje —
    po migraci je pak na první pohled vidět, odkud dokument přišel. */
-const ZDROJ_ID = "MIGRACE_MMR";
+/* Kódy obou stran dávky předepsala ICZ 18. 12.; schéma je omezuje na
+   6 znaků, a naše dřívější "MIGRACE" mělo sedm. */
+const DAVKA_ZDROJ = "iczmig";   // ERMS, které dávku připravuje
+const DAVKA_CIL = "desues";     // ERMS, které ji zpracovává
+/* NSESSS omezuje ZdrojID na 10 znaků a „MIGRACE_MMR“ má jedenáct — na to
+   upozornila ICZ 18. 12. Zkracuju na MIG_MMR; stejným způsobem pak MIG_MPO.
+   U MD zůstává MIGRACE_MD, které má přesně 10 a ICZ ho odsouhlasila. */
+const ZDROJ_ID = "MIG_MMR";
 const PODACI_DENIK = "PD";    // kód podacího deníku v eSpis G2 na DESÚ
 /* Autorizace událostí nese okamžik, kdy dávka vznikla — tedy teď. */
 const EXPORT_KDY = (() => {
@@ -1327,7 +1360,7 @@ async function zapisSpis(s, zapis, poradiDeniku) {
     || S.rozhodnutiVlastnik.get(deti[0]?.vlastnik) || "";
 
   await zapis.pis('<?xml version="1.0" encoding="utf-8"?>\n'
-    + `<v:UdalostiRequest Zdroj="MIGRACE" Cil="URU" xmlns:v="${NS}">\n  <v:Udalosti>\n`);
+    + `<v:UdalostiRequest Zdroj="${DAVKA_ZDROJ}" Cil="${DAVKA_CIL}" xmlns:v="${NS}">\n  <v:Udalosti>\n`);
 
   // komponenty: z dokumentu i ze zásilek, bez duplicit
   let udalost = 10;
@@ -1477,7 +1510,9 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
     zapisProt(znacka, o, "PocetListu", "ponecháno — dokument bez digitální "
       + "komponenty, formu dokumentu musí potvrdit ICZ", txt(p, "PocetListu"),
       txt(p, "PocetListu"));
-  for (const pole of ["PocetListu", "PocetPriloh", "PocetListuPriloh"]) {
+  /* Pořadí je dané schématem: PocetListu, PocetPriloh, DruhPriloh a teprve
+     pak PocetListuPriloh. */
+  for (const pole of ["PocetListu", "PocetPriloh"]) {
     const h = txt(p, pole);
     if (maKomponentu) {
       if (h && h !== "0") zapisProt(znacka, o, pole, "vynulováno", h, "0");
@@ -1486,14 +1521,33 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
       await zapis.pis(`        <v:${pole}>${esc(h || "0")}</v:${pole}>\n`);
     }
   }
-  await zapis.pis("        <v:DruhPriloh />\n        <v:DoplnujiciData>\n"
+  await zapis.pis("        <v:DruhPriloh />\n");
+  {
+    const h = txt(p, "PocetListuPriloh");
+    if (maKomponentu && h && h !== "0")
+      zapisProt(znacka, o, "PocetListuPriloh", "vynulováno", h, "0");
+    await zapis.pis(`        <v:PocetListuPriloh>${maKomponentu ? "0" : esc(h || "0")}`
+      + "</v:PocetListuPriloh>\n");
+  }
+  /* Forma dokumentu a SpsClass podle odpovědi ICZ z 18. 12.: A analogový,
+     E digitální, H hybridní; třída podle toho, jestli je dokument doručený
+     (má blok Doruceni) nebo vlastní. V dávce z MMR je 19 dokumentů bez
+     digitální komponenty — ty vyjdou jako A. */
+  const doruceny = !!dite(p, "Doruceni");
+  const forma = maKomponentu ? "E" : "A";
+  const trida = (doruceny ? "RECEIVED_DOCUMENT" : "OWN_DOCUMENT")
+    + (forma === "E" ? "_DIGITAL" : "");
+  d.forma = forma;
+  await zapis.pis("        <v:DoplnujiciData>\n"
     + `          <icz:espisProfilExtensions xmlns:icz="${NSICZ}">\n`
-    + "            <icz:FormaDokumentu>E</icz:FormaDokumentu>\n"
+    + `            <icz:FormaDokumentu>${forma}</icz:FormaDokumentu>\n`
     + `            <icz:VyridilKdo>${esc(vlastnik)}</icz:VyridilKdo>\n`
-    + "            <icz:SpsClass>OWN_DOCUMENT_DIGITAL</icz:SpsClass>\n"
+    + `            <icz:SpsClass>${trida}</icz:SpsClass>\n`
     + "          </icz:espisProfilExtensions>\n        </v:DoplnujiciData>\n");
   await zapisZasilky(zapis, p, znacka, o);
-  await zapis.pis("        <v:OdkazyNaSoubory>\n"
+  /* OdkazyNaSoubory musí mít aspoň jeden dmFileLink, u dokumentu bez
+     komponent se celý prvek vynechá. */
+  await zapis.pis(!d.komponenty.length ? "" : "        <v:OdkazyNaSoubory>\n"
     + d.komponenty.map(k =>
       `          <v:dmFileLink dmFileMetaType="${esc(k.metatyp)}"`
       + ` dmFileDescr="${esc(k.nazev)}" dmFinalniVerze="A">\n`
@@ -1501,8 +1555,8 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
       + `              <v:HodnotaID>${esc(k.id)}</v:HodnotaID>\n`
       + `              <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n`
       + "            </v:Identifikator>\n          </v:dmFileLink>\n").join("")
-    + "        </v:OdkazyNaSoubory>\n"
-    + `        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
+    + "        </v:OdkazyNaSoubory>\n");
+  await zapis.pis(`        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
     + "        <v:StavDokumentu>vyrizen</v:StavDokumentu>\n        <v:Vyrizeni>\n"
     + `          <v:ZpusobVyrizeni>${VYRIZENI_ZPUSOB}</v:ZpusobVyrizeni>\n`
     + `          <v:DatumCasVyrizeni>${esc(vyrizeno)}</v:DatumCasVyrizeni>\n`
@@ -1512,9 +1566,135 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
     + "      </v:Autorizace>\n    </v:DokumentPostoupeni>\n");
 }
 
+/** Forma spisu podle forem vložených dokumentů (doplněno po odpovědi ICZ
+    z 18. 12.): E jen tehdy, jsou-li všechny čistě digitální. */
+function formaSpisu(deti) {
+  if (!deti.length) return "A";
+  return deti.every(d => d.forma === "E") ? "E" : "A";
+}
+
+/* Pořadí prvků uvnitř subjektu a adresy není libovolné — tSubjekt i
+   tAdresaPostovni jsou v NSESSS definované jako xs:sequence, takže IC musí
+   být hned za ObchodniNazev a EvidencniCislo před PopisneCislo. Při prvním
+   pokusu to bylo seřazené "logicky" a schéma to odmítlo. */
+const PORADI_SUBJEKT = ["ObchodniNazev", "IC", "DatumNarozeni", "MistoNarozeni",
+  "Jmeno", "Prijmeni", "Osloveni", "TitulPred", "TitulZa"];
+const PORADI_ADRESA = ["Obec", "CastObce", "MestskaCast", "Ulice",
+  "EvidencniCislo", "OrientacniCislo", "PopisneCislo", "Psc", "Zeme"];
+
+/** Poštovní adresa. TypAdresy je výčet, ve kterém sídlo právnické osoby je
+    SidloFirmy — hodnota „Sidlo“, kterou jsme tu dřív dosazovali sami, ve
+    schématu vůbec není a ICZ ji vytkla. Prázdný element se nepíše, je
+    nepovinný a prázdná hodnota ve výčtu není. */
+/** Číslo popisné smí být podle schématu jen 1 až 4 číslice. Zdroje v něm
+    ale vedou slepence typu „1760/18“ nebo „1191/40a“, tedy číslo popisné
+    lomeno orientační. Rozdělí se, orientační část jde do OrientacniCislo
+    (to je obyčejný text do 6 znaků), pokud tam ještě nic není. Co se rozdělit
+    nedá, se vynechá a zapíše do protokolu — vymýšlet číslo domu nejde. */
+function cislaDomu(a, znacka, o, kdo) {
+  const cp = (txt(a, "PopisneCislo") || "").trim();
+  let co = (txt(a, "OrientacniCislo") || "").trim();
+  if (/^\d{1,4}$/.test(cp)) return { cp, co };
+  const m = /^(\d{1,4})\s*[/\\-]\s*(.+)$/.exec(cp);
+  if (m) {
+    if (!co) co = m[2].slice(0, 6);
+    zapisProt(znacka, o, "PopisneCislo", "rozděleno na popisné a orientační",
+      cp, `${m[1]} / ${co}`);
+    return { cp: m[1], co };
+  }
+  if (cp) zapisProt(znacka, o, "PopisneCislo",
+    "vynecháno — není to číslo a rozdělit nejde", cp, "");
+  return { cp: "", co };
+}
+
+function adresaPostovniXml(a, mez, typ, znacka, o, kdo) {
+  let tA = txt(a, "TypAdresy");
+  if (typ === "Pravnicka" && (tA === "TrvaleBydliste" || tA === "Sidlo")) {
+    zapisProt(znacka, o, "TypAdresy", "opraveno",
+      `${kdo}: ${tA}`, `${kdo}: SidloFirmy`);
+    tA = "SidloFirmy";
+  }
+  const { cp, co } = cislaDomu(a, znacka, o, kdo);
+  const ev = (txt(a, "EvidencniCislo") || "").trim();
+  const hodnota = {
+    PopisneCislo: cp,
+    OrientacniCislo: co,
+    EvidencniCislo: /^\d{1,4}$/.test(ev) ? ev : "",
+  };
+  let out = `${mez}<v:AdresaPostovni>\n`;
+  for (const pole of PORADI_ADRESA) {
+    const h = pole in hodnota ? hodnota[pole] : txt(a, pole);
+    if (h) out += `${mez}  <v:${pole}>${esc(h)}</v:${pole}>\n`;
+  }
+  if (tA) out += `${mez}  <v:TypAdresy>${esc(tA)}</v:TypAdresy>\n`;
+  return out + `${mez}</v:AdresaPostovni>\n`;
+}
+
+function adresaDSXml(a, mez) {
+  const i = txt(a, "IdDb");
+  return i ? `${mez}<v:AdresaDS>\n${mez}  <v:IdDb>${esc(i)}</v:IdDb>\n${mez}</v:AdresaDS>\n` : "";
+}
+
+function adresaElektronickaXml(a, mez) {
+  const t = txt(a, "Typ"), k = txt(a, "Kontakt");
+  return t && k ? `${mez}<v:AdresaElektronicka>\n${mez}  <v:Typ>${esc(t)}</v:Typ>\n`
+    + `${mez}  <v:Kontakt>${esc(k)}</v:Kontakt>\n${mez}</v:AdresaElektronicka>\n` : "";
+}
+
+function subjektXml(s, mez, znacka, o) {
+  const typ = txt(s, "TypSubjektu");
+  const kdo = txt(s, "ObchodniNazev")
+    || `${txt(s, "Jmeno")} ${txt(s, "Prijmeni")}`.trim();
+  let out = `${mez}<v:Subjekt>\n${mez}  <v:TypSubjektu>${esc(typ)}</v:TypSubjektu>\n`;
+  for (const pole of PORADI_SUBJEKT) {
+    const h = txt(s, pole);
+    if (h) out += `${mez}  <v:${pole}>${esc(h)}</v:${pole}>\n`;
+  }
+  const adresy = dite(s, "Adresy");
+  out += `${mez}  <v:Adresy>\n`;
+  for (const a of vse(adresy, "AdresaPostovni"))
+    out += adresaPostovniXml(a, `${mez}    `, typ, znacka, o, kdo);
+  for (const a of vse(adresy, "AdresaDS")) out += adresaDSXml(a, `${mez}    `);
+  for (const a of vse(adresy, "AdresaElektronicka"))
+    out += adresaElektronickaXml(a, `${mez}    `);
+  return out + `${mez}  </v:Adresy>\n${mez}</v:Subjekt>\n`;
+}
+
+/** Odesílatel doručené zásilky i adresát vypravení jsou v NSESSS týž typ
+    tAdresat: subjekt a k němu právě jedna adresa, na kterou se doručovalo.
+    Obojí zdroj z Ginisu obsahuje, my jsme to jen zahazovali — to byl nález
+    ICZ „chybějící povinný element Odesilatel“. */
+function adresatXml(prvek, jmeno, mez, znacka, o) {
+  const s = dite(prvek, "Subjekt");
+  if (!s) return "";
+  let out = `${mez}<v:${jmeno}>\n` + subjektXml(s, `${mez}  `, znacka, o);
+  const ad = dite(prvek, "Adresa");
+  let vnitrek = "";
+  if (ad) {
+    const ap = dite(ad, "AdresaPostovni"), ds = dite(ad, "AdresaDS"),
+      ae = dite(ad, "AdresaElektronicka");
+    if (ap) vnitrek = adresaPostovniXml(ap, `${mez}    `, txt(s, "TypSubjektu"),
+      znacka, o, txt(s, "ObchodniNazev"));
+    else if (ds) vnitrek = adresaDSXml(ds, `${mez}    `);
+    else if (ae) vnitrek = adresaElektronickaXml(ae, `${mez}    `);
+  }
+  if (!vnitrek) {
+    // Adresa je povinná a musí být právě jedna. Když ji zdroj nemá, vezme se
+    // první známá adresa subjektu; jinak by celý blok schématem neprošel.
+    const adresy = dite(s, "Adresy");
+    const ap = dite(adresy, "AdresaPostovni"), ds = dite(adresy, "AdresaDS");
+    if (ap) vnitrek = adresaPostovniXml(ap, `${mez}    `, txt(s, "TypSubjektu"),
+      znacka, o, txt(s, "ObchodniNazev"));
+    else if (ds) vnitrek = adresaDSXml(ds, `${mez}    `);
+    if (vnitrek) zapisProt(znacka, o, `${jmeno}/Adresa`, "doplněno ze subjektu",
+      "", "první známá adresa", true);
+  }
+  return out + `${mez}  <v:Adresa>\n${vnitrek}${mez}  </v:Adresa>\n${mez}</v:${jmeno}>\n`;
+}
+
 async function zapisSubjekty(zapis, p, znacka, o) {
   const videno = new Set(), vybrane = [];
-  for (const s of vse(p, "Subjekt")) {
+  for (const s of vse(dite(p, "SouvisejiciSubjekty"), "Subjekt")) {
     const klic = ["TypSubjektu", "ObchodniNazev", "Jmeno", "Prijmeni", "IC"]
       .map(x => txt(s, x)).join("|");
     if (videno.has(klic)) {
@@ -1525,39 +1705,13 @@ async function zapisSubjekty(zapis, p, znacka, o) {
     videno.add(klic); vybrane.push(s);
   }
   if (!vybrane.length) { await zapis.pis("        <v:SouvisejiciSubjekty />\n"); return; }
+  // Subjekt nesmí viset přímo v SouvisejiciSubjekty, obaluje se prvkem
+  // SouvisejiciSubjekt — další z nálezů ICZ.
   let out = "        <v:SouvisejiciSubjekty>\n";
-  for (const s of vybrane) {
-    const typ = txt(s, "TypSubjektu");
-    const kdo = txt(s, "ObchodniNazev")
-      || `${txt(s, "Jmeno")} ${txt(s, "Prijmeni")}`.trim();
-    out += `          <v:Subjekt>\n            <v:TypSubjektu>${esc(typ)}</v:TypSubjektu>\n`;
-    for (const pole of ["ObchodniNazev", "Jmeno", "Prijmeni", "IC"]) {
-      const h = txt(s, pole);
-      if (h) out += `            <v:${pole}>${esc(h)}</v:${pole}>\n`;
-    }
-    out += "            <v:Adresy>\n";
-    for (const a of vse(s, "AdresaPostovni")) {
-      let tA = txt(a, "TypAdresy");
-      if (typ === "Pravnicka" && tA === "TrvaleBydliste") {
-        zapisProt(znacka, o, "TypAdresy", "opraveno",
-          `${kdo}: TrvaleBydliste`, `${kdo}: Sidlo`);
-        tA = "Sidlo";
-      }
-      out += "              <v:AdresaPostovni>\n";
-      for (const pole of ["Obec", "Ulice", "PopisneCislo", "EvidencniCislo", "Psc", "Zeme"]) {
-        const h = txt(a, pole);
-        if (h) out += `                <v:${pole}>${esc(h)}</v:${pole}>\n`;
-      }
-      out += `                <v:TypAdresy>${esc(tA)}</v:TypAdresy>\n`
-        + "              </v:AdresaPostovni>\n";
-    }
-    for (const a of vse(s, "AdresaDS")) {
-      const i = txt(a, "IdDb");
-      if (i) out += `              <v:AdresaDS>\n                <v:IdDb>${esc(i)}</v:IdDb>\n`
-        + "              </v:AdresaDS>\n";
-    }
-    out += "            </v:Adresy>\n          </v:Subjekt>\n";
-  }
+  for (const s of vybrane)
+    out += "          <v:SouvisejiciSubjekt>\n"
+      + subjektXml(s, "            ", znacka, o)
+      + "          </v:SouvisejiciSubjekt>\n";
   await zapis.pis(out + "        </v:SouvisejiciSubjekty>\n");
 }
 
@@ -1593,6 +1747,7 @@ function rozdelOdkazy(p) {
 
 async function zapisZasilky(zapis, p, znacka, o) {
   const R = rozdelOdkazy(p);
+  const stavDok = txt(p, "StavDokumentu");
   for (const smer of ["Doruceni", "Vypraveni"]) {
     for (const v of [...p.children].filter(c => c.localName === smer)) {
       const zi = dite(v, "ZasilkaInfo");
@@ -1604,25 +1759,49 @@ async function zapisZasilky(zapis, p, znacka, o) {
       }
       // Zásilka musí sednout na jednu z definovaných služeb eSpisu, jinak ji
       // import odmítne. Zdroj nese jen část údajů, zbytek dodá definice.
-      const sluzba = najdiSluzbu(zi, zpusob);
+      let sluzba = najdiSluzbu(zi, zpusob);
+      let nahrazeno = "";
+      if (!sluzba) {
+        const n = nahradniSluzba(zpusob);
+        if (n) { sluzba = n; nahrazeno = zpusob; }
+      }
       const puvodniDruh = txt(zi, "DruhZasilkyId") || txt(zi, "DruhZasilkyText");
       const ps0 = dite(zi, "PostovniSluzby");
       const puvodniSluzby = [...(ps0 ? ps0.children : [])]
         .map(x => (x.textContent || "").trim()).filter(Boolean).join(", ");
       const dD = txt(zi, "DatumDoruceni"); let cD = txt(zi, "CasDoruceni");
-      let out = `        <v:${smer}>\n          <v:ZasilkaInfo>\n`;
+      /* Doruceni = Odesilatel + ZasilkaInfo, Vypraveni = Identifikator +
+         Adresat + ZasilkaInfo, vše povinné a v tomto pořadí. Athena to ve
+         zdroji má stejně jako Ginis, jen jsme to zahazovali. */
+      let out = `        <v:${smer}>\n`;
+      if (smer === "Doruceni") {
+        out += adresatXml(dite(v, "Odesilatel"), "Odesilatel", "          ", znacka, o);
+      } else {
+        const idv = txt(v, "Identifikator", "HodnotaID");
+        out += "          <v:Identifikator>\n"
+          + `            <v:HodnotaID>${esc(idv)}</v:HodnotaID>\n`
+          + `            <v:ZdrojID>${ZDROJ_ID}</v:ZdrojID>\n`
+          + "          </v:Identifikator>\n"
+          + adresatXml(dite(v, "Adresat"), "Adresat", "          ", znacka, o);
+      }
+      out += "          <v:ZasilkaInfo>\n";
       if (sluzba) {
         out += zapisSluzbu(sluzba);
         const bylo = [zpusob, puvodniDruh, puvodniSluzby].filter(Boolean).join(" | ");
         const je = [sluzba.zp, sluzba.di || sluzba.dt,
           [...sluzba.si, ...sluzba.st].join(", ")].filter(Boolean).join(" | ");
-        if (bylo !== je)
+        if (nahrazeno)
+          zapisProt(znacka, o, "zásilková služba",
+            "způsob manipulace není v číselníku DESÚ, nahrazen podle pokynu "
+            + "ICZ z 18. 12.", bylo, je, true);
+        else if (bylo !== je)
           zapisProt(znacka, o, "zásilková služba",
             `dohledána definice \u201e${sluzba.n}\u201c`, bylo, je);
       } else {
         // Způsob manipulace, který DESÚ v číselníku nemá. Nevymýšlet náhradu:
         // doplnit ji může jedině ICZ v konfiguraci eSpisu.
-        out += `            <v:ZpusobManipulaceId>${esc(zpusob)}</v:ZpusobManipulaceId>\n`;
+        out += `            <v:ZpusobManipulaceId>${esc(zpusob)}</v:ZpusobManipulaceId>\n`
+          + "            <v:PostovniSluzby />\n";
         zapisProt(znacka, o, "zásilková služba",
           "způsob manipulace není v číselníku DESÚ — musí doplnit ICZ",
           zpusob, zpusob);
@@ -1632,16 +1811,33 @@ async function zapisZasilky(zapis, p, znacka, o) {
           zapisProt(znacka, o, "StavZasilky", "odebráno", txt(zi, "StavZasilky"), "");
         if (txt(zi, "DatumVypraveni"))
           zapisProt(znacka, o, "DatumVypraveni", "odebráno", txt(zi, "DatumVypraveni"), "");
-        if (!cD) { cD = CAS_DORUCENI; zapisProt(znacka, o, "CasDoruceni", "doplněno", "", cD, true); }
-        out += `            <v:DatumDoruceni>${esc(dD.slice(0, 10))}</v:DatumDoruceni>\n`
-          + `            <v:CasDoruceni>${esc(cD)}</v:CasDoruceni>\n`;
+        // Prázdné datum není platný xs:date; nepovinný prvek se radši vynechá.
+        if (dD) {
+          if (!cD) { cD = CAS_DORUCENI; zapisProt(znacka, o, "CasDoruceni", "doplněno", "", cD, true); }
+          out += `            <v:DatumDoruceni>${esc(dD.slice(0, 10))}</v:DatumDoruceni>\n`
+            + `            <v:CasDoruceni>${esc(cD)}</v:CasDoruceni>\n`;
+        } else {
+          zapisProt(znacka, o, "DatumDoruceni", "vynecháno — zdroj je nemá", "", "");
+        }
       } else {
-        out += `            <v:DatumVypraveni>${esc(txt(zi, "DatumVypraveni").slice(0, 10))}</v:DatumVypraveni>\n`
-          + `            <v:CasVypraveni>${esc(txt(zi, "CasVypraveni") || CAS_DORUCENI)}</v:CasVypraveni>\n`;
-        const st = txt(zi, "StavZasilky");
+        const dV = txt(zi, "DatumVypraveni");
+        if (dV)
+          out += `            <v:DatumVypraveni>${esc(dV.slice(0, 10))}</v:DatumVypraveni>\n`
+            + `            <v:CasVypraveni>${esc(txt(zi, "CasVypraveni") || CAS_DORUCENI)}</v:CasVypraveni>\n`;
+        else
+          zapisProt(znacka, o, "DatumVypraveni", "vynecháno — zdroj je nemá", "", "");
+        let st = txt(zi, "StavZasilky");
+        /* Vyřízený dokument musí mít všechna vypravení ve finálním stavu —
+           nevypraveno finální není. ICZ to vytkla u MMR-20521/2015-83/1. */
+        if (st === "nevypraveno" && /vyriz|uzavr/.test(stavDok)) {
+          zapisProt(znacka, o, "StavZasilky", "srovnáno — dokument je "
+            + `\u201e${stavDok}\u201c, vypravení nesmí zůstat nefinální`,
+            st, "vypraveno", true);
+          st = "vypraveno";
+        }
         if (st) {
           out += `            <v:StavZasilky>${esc(st)}</v:StavZasilky>\n`;
-          if (st === "doruceno") {
+          if (st === "doruceno" && dD) {
             if (!cD) { cD = CAS_DORUCENI; zapisProt(znacka, o, "CasDoruceni", "doplněno", "", cD, true); }
             out += `            <v:DatumDoruceni>${esc(dD.slice(0, 10))}</v:DatumDoruceni>\n`
               + `            <v:CasDoruceni>${esc(cD)}</v:CasDoruceni>\n`;
@@ -1701,7 +1897,9 @@ async function zapisZasilky(zapis, p, znacka, o) {
             + "                </v:Identifikator>\n              </v:dmFileLink>\n";
         out += "            </v:OdkazyNaSoubory>\n";
       }
-      if (zpusob === "DatovaSchranka")
+      // dmID je nepovinné a u doručení datovou schránkou ho ICZ nepotřebuje;
+      // prázdný element schéma odmítne.
+      if (zpusob === "DatovaSchranka" && dmid)
         out += `            <v:dmID>${esc(dmid)}</v:dmID>\n`;
       await zapis.pis(out + `          </v:ZasilkaInfo>\n        </v:${smer}>\n`);
     }
@@ -1730,8 +1928,8 @@ async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
     + `        <v:ZpusobVedeni>${ZPUSOB_VEDENI}</v:ZpusobVedeni>\n`
     + "        <v:DoplnujiciData>\n"
     + `          <icz:espisProfilExtensions xmlns:icz="${NSICZ}">\n`
-    + "            <icz:FormaDokumentu>E</icz:FormaDokumentu>\n"
-    + "            <icz:SpsClass>FILE_DIGITAL</icz:SpsClass>\n"
+    + `            <icz:FormaDokumentu>${formaSpisu(deti)}</icz:FormaDokumentu>\n`
+    + `            <icz:SpsClass>${formaSpisu(deti) === "E" ? "FILE_DIGITAL" : "FILE"}</icz:SpsClass>\n`
     + "          </icz:espisProfilExtensions>\n        </v:DoplnujiciData>\n"
     + "        <v:DokumentyVlozene>\n"
     + deti.map((d, i) => "          <v:DokumentIdVlozeny>\n"
