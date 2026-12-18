@@ -766,7 +766,8 @@ function kontrolaZdroje() {
       "chybí vlastník a nejde dohledat ani z historie složky");
 
     if (/vyriz|uzavr/.test(stav) && !vyr)
-      pridej(puvodce, kde, `stav „${stav}“, ale chybí datum vyřízení`);
+      pridej(puvodce, kde, `stav „${stav}“, ale chybí datum vyřízení `
+        + "— doplníme podle pravidla ICZ, správné datum zná jen původce");
 
     let posl = "";
     for (const z of p.getElementsByTagNameNS(NS, "ZasilkaInfo")) {
@@ -777,13 +778,19 @@ function kontrolaZdroje() {
       pridej(puvodce, kde, `datum vyřízení ${vyr.slice(0, 10)} předchází `
         + `doručení poslední zásilky ${posl}`);
 
-    const ods = dite(p, "OdkazyNaSoubory");
-    for (const l of (ods ? ods.children : [])) {
-      const id = txt(l, "Identifikator", "HodnotaID");
-      if (id && !S.komponenty.has(id))
-        pridej(puvodce, kde, `komponenta ${id} `
-          + `(${l.getAttribute("dmFileDescr") || "bez názvu"}) je odkazovaná, `
-          + "ale v dávce není");
+    /* Odkazy na soubory jsou na dvou místech: u dokumentu a u každé zásilky
+       zvlášť. Nejdřív jsem koukal jen na to první a chybějící komponenta
+       v zásilce — přesně ta jediná, kterou vytkla ICZ u MD — kontrolou
+       prošla. */
+    for (const o of [dite(p, "OdkazyNaSoubory"),
+      ...vse(p, "ZasilkaInfo").map(z => dite(z, "OdkazyNaSoubory"))]) {
+      for (const l of (o ? o.children : [])) {
+        const id = txt(l, "Identifikator", "HodnotaID");
+        if (id && !S.komponenty.has(id))
+          pridej(puvodce, kde, `komponenta ${id} `
+            + `(${l.getAttribute("dmFileDescr") || "bez názvu"}) je odkazovaná, `
+            + "ale v dávce není");
+      }
     }
     for (const a of p.getElementsByTagNameNS(NS, "AdresaPostovni")) {
       // Prvky se jmenují PopisneCislo a OrientacniCislo. Při prvním pokusu
@@ -1669,6 +1676,17 @@ async function zapisZasilky(zapis, p, znacka, o) {
             metatyp: /dorucenka/i.test(x.descr) ? "dorucenka" : x.metatyp }));
         }
       }
+      /* Odkaz na komponentu, která v dávce není, se nesmí opsat do výstupu —
+         import by na visícím odkazu spadl. Totéž vytkla ICZ u dávky z MD. */
+      seznam = seznam.filter(x => {
+        if (x.id && !S.komponenty.has(x.id)) {
+          zapisProt(znacka, o, "dmFileLink", "vypuštěno",
+            `${x.id} (${x.descr || "bez názvu"})`,
+            "komponenta v dávce není", true);
+          return false;
+        }
+        return true;
+      });
       if (seznam.length) {
         out += "            <v:OdkazyNaSoubory>\n";
         for (const l of seznam)

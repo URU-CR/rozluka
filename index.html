@@ -621,7 +621,8 @@ function kontrolaZdroje() {
     if (!d.vlastnik) pridej(puvodce, kde, "chybí vlastník (VlastniKdo)");
 
     if (/vyriz|uzavr/.test(stav) && !vyr)
-      pridej(puvodce, kde, `stav „${stav}“, ale chybí datum vyřízení`);
+      pridej(puvodce, kde, `stav „${stav}“, ale chybí datum vyřízení `
+        + "— doplníme podle pravidla ICZ, správné datum zná jen původce");
 
     let posl = "";
     for (const z of p.getElementsByTagNameNS(NS, "ZasilkaInfo")) {
@@ -632,13 +633,19 @@ function kontrolaZdroje() {
       pridej(puvodce, kde, `datum vyřízení ${vyr.slice(0, 10)} předchází `
         + `doručení poslední zásilky ${posl}`);
 
-    const ods = dite(p, "OdkazyNaSoubory");
-    for (const l of (ods ? ods.children : [])) {
-      const id = txt(l, "Identifikator", "HodnotaID");
-      if (id && !S.komponenty.has(id))
-        pridej(puvodce, kde, `komponenta ${id} `
-          + `(${l.getAttribute("dmFileDescr") || "bez názvu"}) je odkazovaná, `
-          + "ale v dávce není");
+    /* Odkazy na soubory jsou na dvou místech: u dokumentu (ProfilDokumentu)
+       a u každé zásilky zvlášť. Nejdřív jsem koukal jen na to první a chybějící
+       komponenta v zásilce — přesně ta jediná, kterou vytkla ICZ — kontrolou
+       prošla. */
+    for (const o of [dite(p, "OdkazyNaSoubory"),
+      ...vse(p, "ZasilkaInfo").map(z => dite(z, "OdkazyNaSoubory"))]) {
+      for (const l of (o ? o.children : [])) {
+        const id = txt(l, "Identifikator", "HodnotaID");
+        if (id && !S.komponenty.has(id))
+          pridej(puvodce, kde, `komponenta ${id} `
+            + `(${l.getAttribute("dmFileDescr") || "bez názvu"}) je odkazovaná, `
+            + "ale v dávce není");
+      }
     }
     for (const a of p.getElementsByTagNameNS(NS, "AdresaPostovni")) {
       // Prvky se jmenují PopisneCislo a OrientacniCislo. Při prvním pokusu
@@ -1508,10 +1515,24 @@ async function zapisZasilky(zapis, p, znacka, o) {
           }
         }
       }
+      /* Odkaz na komponentu, která v dávce není, se nesmí opsat do výstupu —
+         import by na visícím odkazu spadl. Právě to vytkla ICZ u dávky
+         z 30. 11.: MDCR0C6JO7VH je odkazovaná ze zásilky, ale soubor s jejím
+         obsahem v dávce chybí. */
       const odk = dite(zi, "OdkazyNaSoubory");
-      if (odk && odk.children.length) {
+      const linky = [...(odk ? odk.children : [])].filter(l => {
+        const id = txt(l, "Identifikator", "HodnotaID");
+        if (id && !S.komponenty.has(id)) {
+          zapisProt(znacka, o, "dmFileLink", "vypuštěno",
+            `${id} (${l.getAttribute("dmFileDescr") || "bez názvu"})`,
+            "komponenta v dávce není", true);
+          return false;
+        }
+        return true;
+      });
+      if (linky.length) {
         out += "            <v:OdkazyNaSoubory>\n";
-        for (const l of odk.children)
+        for (const l of linky)
           out += `              <v:dmFileLink dmFileMetaType="${esc(l.getAttribute("dmFileMetaType") || "main")}"`
             + ` dmFileDescr="${esc(l.getAttribute("dmFileDescr") || "")}" dmFinalniVerze="A">\n`
             + "                <v:Identifikator>\n"
