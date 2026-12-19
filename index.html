@@ -873,7 +873,12 @@ function kresliRozhodnuti() {
    počítači a nikam se neposílají. Přenést je jinam jde tlačítkem
    „Uložit rozhodnutí…". Každý zdroj má vlastní sadu. */
 // Klíč se skládá až za běhu — ZDROJ_ID je definované níž v souboru.
-const klicRoz = () => `rozluka.rozhodnuti.${ZDROJ_ID}`;
+/* Rozhodnutí o zatřídění a vlastnících se v prohlížeči ukládají pod klíč
+   odvozený ze ZDROJ_ID. Když se ZDROJ_ID změní — a muselo, NSESSS ho
+   omezuje na 10 znaků — uložená rozhodnutí by se jinak ztratila. Proto
+   se při načtení sáhne i po dřívějších klíčích. */
+const ZDROJ_ID_DRIVE = ["MIGRACE_MD"];
+const klicRoz = (id = ZDROJ_ID) => `rozluka.rozhodnuti.${id}`;
 
 function ulozRozhodnuti() {
   try {
@@ -886,7 +891,13 @@ function ulozRozhodnuti() {
 
 function nactiRozhodnuti() {
   try {
-    const u = JSON.parse(localStorage.getItem(klicRoz()) || "null");
+    let u = JSON.parse(localStorage.getItem(klicRoz()) || "null");
+    if (!u) {
+      for (const stary of ZDROJ_ID_DRIVE) {
+        u = JSON.parse(localStorage.getItem(klicRoz(stary)) || "null");
+        if (u) { localStorage.setItem(klicRoz(), JSON.stringify(u)); break; }
+      }
+    }
     if (!u) return;
     S.rozhodnutiZnak = new Map(Object.entries(u.znaky || {}));
     S.rozhodnutiVlastnik = new Map(Object.entries(u.vlastnici || {}));
@@ -1044,7 +1055,7 @@ const CAS_DORUCENI = "00:00:00.000+01:00";
    6 znaků, a naše dřívější "MIGRACE" mělo sedm. */
 const DAVKA_ZDROJ = "iczmig";   // ERMS, které dávku připravuje
 const DAVKA_CIL = "desues";     // ERMS, které ji zpracovává
-const ZDROJ_ID = "MIGRACE_MD";
+const ZDROJ_ID = "MIG_MD";
 const PODACI_DENIK = "PD";    // kód podacího deníku v eSpis G2 na DESÚ
 /* Autorizace událostí nese okamžik, kdy dávka vznikla — tedy teď. */
 const EXPORT_KDY = (() => {
