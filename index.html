@@ -80,13 +80,19 @@ se neodesílají.</p>
   nahrávat nemusíte. Zabudovaná funkční místa nesou kód, název a útvar, nikoli
   jména zaměstnanců — stránka je veřejně dostupná. Když si nahrajete snapshot
   z OrgAdminu, doplní se k místům i jména a hledá se pak snáz.</p>
+  <p class="n">Schéma XSD od ICZ součástí stránky není a nahrát se musí —
+  v kroku 5 se proti němu dávka zvaliduje stejným libxml2, jaký používá ICZ.
+  Vyberte všechny soubory schématu najednou (ermsAsynU.xsd, ermsTypes.xsd,
+  dmBaseTypes.xsd). Zapamatují se v prohlížeči, takže podruhé už ne.</p>
   <div class="rada">
     <button class="tl" id="tlPlan">Nahradit spisový plán…</button>
     <button class="tl" id="tlFM">Nahradit funkční místa…</button>
+    <button class="tl" id="tlXSD">Nahrát schéma XSD…</button>
     <button class="tl" id="tlZapomen" hidden>Zapomenout zapamatovaná</button>
-    <input type="file" id="vPlan" accept=".csv"><input type="file" id="vFM" accept=".xml,.csv,.txt">
+    <input type="file" id="vPlan" accept=".csv"><input type="file" id="vFM" accept=".xml,.csv,.txt"><input type="file" id="vXSD" accept=".xsd" multiple>
   </div>
   <div class="stav" id="s1"></div>
+  <div class="stav" id="sXSD"></div>
   <div class="rada" id="fmSloupce" style="margin-top:10px" hidden></div>
 </section>
 
@@ -249,6 +255,7 @@ const S = {                       // stav aplikace
   plan: PLAN_VESTAVENY,
   fm: FM_VESTAVENA,               // [{kod, nazev, utvar, osoba}]
   fmRadky: null, fmHlavicka: null,
+  xsd: {},                        // jméno souboru schématu → obsah
   soubory: new Map(),             // jméno → File
   spisy: new Map(), dokumenty: new Map(), komponenty: new Map(),
   rozhodnutiZnak: new Map(),      // znacka spisu → kód
@@ -351,6 +358,16 @@ function ctiOrgAdmin(doc) {
   })).sort((a, b) => (a.utvar || "\uffff").localeCompare(b.utvar, "cs")
     || a.nazev.localeCompare(b.nazev, "cs"));
 }
+
+el("tlXSD").onclick = () => el("vXSD").click();
+el("vXSD").onchange = async e => {
+  const soubory = [...e.target.files];
+  if (!soubory.length) return;
+  for (const f of soubory) S.xsd[f.name] = await f.text();
+  ulozXSD();
+  vypisXSD();
+  e.target.value = "";
+};
 
 el("tlFM").onclick = () => el("vFM").click();
 el("tlZapomen").onclick = zapomenFM;
@@ -1810,6 +1827,115 @@ async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
 
 /* =============================================================== kontrola */
 
+/* ---- Validace proti schématu NSESSS ----------------------------------
+   V prohlížeči žádná nativní XSD validace není, takže se tu používá
+   libxml2 přeložený do WebAssembly (xmllint-wasm, MIT, ve složce vendor).
+   Je to tentýž libxml2, jakým dávku kontroluje ICZ, takže co projde tady,
+   nemá u nich padat na schématu.
+
+   Schéma samo v repozitáři není — poslala ho ICZ a repozitář je veřejný,
+   takže se nahrává v kroku 1 a pamatuje se v prohlížeči. Dva kusy jsou
+   naopak naše a jsou tady natvrdo:
+   - KOREN_XSD, protože ermsAsynU.xsd deklaraci prvku UdalostiRequest
+     neobsahuje, ta je v souboru, který ICZ neposlala;
+   - DMBASE_XSD jako náhrada za ISDS schéma, ze kterého se používají jen
+     dva typy. Volná náhrada může chybu v nich přehlédnout, ale žádnou
+     nevymyslí. Když ICZ pošle originál, nahraný soubor má přednost. */
+const KLIC_XSD = "rozluka.xsd.v1";
+
+const KOREN_XSD = `<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="${NS}" targetNamespace="${NS}" elementFormDefault="qualified">
+  <xs:include schemaLocation="ermsAsynU.xsd"/>
+  <xs:element name="UdalostiRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="Udalosti">
+          <xs:complexType>
+            <xs:sequence maxOccurs="unbounded"><xs:group ref="gUdalost"/></xs:sequence>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name="Zdroj" use="required">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="6"/></xs:restriction></xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="Cil" use="required">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="6"/></xs:restriction></xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="DatumVzniku" type="xs:dateTime"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>`;
+
+const DMBASE_XSD = `<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="http://isds.czechpoint.cz/v20"
+           targetNamespace="http://isds.czechpoint.cz/v20" elementFormDefault="qualified">
+  <xs:simpleType name="tIdDm">
+    <xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="20"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="tIdDb">
+    <xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="7"/></xs:restriction>
+  </xs:simpleType>
+</xs:schema>`;
+
+function ulozXSD() {
+  try { localStorage.setItem(KLIC_XSD, JSON.stringify(S.xsd)); } catch (e) { /* nevadí */ }
+}
+
+function nactiXSD() {
+  try {
+    const u = JSON.parse(localStorage.getItem(KLIC_XSD) || "null");
+    if (u && typeof u === "object") S.xsd = u;
+  } catch (e) { /* totéž */ }
+}
+
+function vypisXSD() {
+  const mam = Object.keys(S.xsd);
+  stav("sXSD", mam.length
+    ? (maSchema()
+        ? `schéma nahráno (${mam.join(", ")}) — dávka se v kroku 5 zvaliduje`
+        : `nahráno ${mam.join(", ")}, ale chybí ermsAsynU.xsd nebo ermsTypes.xsd`)
+    : "schéma XSD zatím nenahráno — krok 5 proběhne bez validace proti schématu",
+    mam.length && maSchema() ? "ok" : "");
+}
+
+let xmllintModul = null;
+async function dejXmllint() {
+  if (!xmllintModul) xmllintModul = await import("./vendor/index-browser.mjs");
+  return xmllintModul;
+}
+
+/** Je schéma pohromadě? Bez ermsAsynU a ermsTypes validovat nejde. */
+const maSchema = () => !!(S.xsd["ermsAsynU.xsd"] && S.xsd["ermsTypes.xsd"]);
+
+/** Zvaliduje jeden dokument dávky. Text má být už bez base64 obsahu —
+    schéma u komponenty kontroluje jen to, že je to base64, takže zeštíhlená
+    kopie dá stejný výsledek a vejde se do paměti i u velké dávky. */
+async function validujSchematem(text, jmeno) {
+  const { validateXML } = await dejXmllint();
+  const preload = [
+    { fileName: "ermsAsynU.xsd", contents: S.xsd["ermsAsynU.xsd"] },
+    { fileName: "ermsTypes.xsd", contents: S.xsd["ermsTypes.xsd"] },
+    { fileName: "../dmBaseTypes.xsd",
+      contents: S.xsd["dmBaseTypes.xsd"] || DMBASE_XSD },
+  ];
+  const r = await validateXML({
+    xml: [{ fileName: jmeno, contents: text }],
+    schema: [{ fileName: "koren.xsd", contents: KOREN_XSD }],
+    preload,
+    // Výchozích 32 MiB stačí na zeštíhlenou kopii i u velkého spisu, ale
+    // u spisu se stovkami dokumentů je lepší mít rezervu.
+    initialMemoryPages: 256,
+    maxMemoryPages: 4096,
+  });
+  if (r.valid) return [];
+  return r.errors.map(e => String(e.message || e.rawMessage || e)
+    .replace(/\{http:\/\/nsess\.public\.cz\/erms\/v_02_00\}/g, "")
+    .replace(/^Schemas validity error : /, "")
+    .trim());
+}
+
 async function zkontrolujVystup(dir) {
   stav("s5", "kontroluji vyrobenou dávku…");
   const soubory = [];
@@ -1822,7 +1948,8 @@ async function zkontrolujVystup(dir) {
   }
   const nalezy = [];
   for (const f of soubory) {
-    const doc = new DOMParser().parseFromString(await bezObsahu(f), "application/xml");
+    const hubeny = await bezObsahu(f);
+    const doc = new DOMParser().parseFromString(hubeny, "application/xml");
     if (doc.querySelector("parsererror")) {
       nalezy.push(`${f.name}: výsledný soubor není platné XML`); continue;
     }
@@ -1852,10 +1979,21 @@ async function zkontrolujVystup(dir) {
         if (id && !komp.has(id)) nalezy.push(`${cj}: komponenta ${id} není v souboru`);
       }
     }
+    if (maSchema()) {
+      stav("s5", `validuji proti schématu: ${f.name}…`);
+      await new Promise(r => setTimeout(r));
+      try {
+        for (const ch of await validujSchematem(hubeny, f.name))
+          nalezy.push(`${f.name}: ${ch}`);
+      } catch (e) {
+        nalezy.push(`${f.name}: validaci proti schématu nelze provést (${e.message})`);
+      }
+    }
   }
   if (!nalezy.length) {
-    stav("s5", `${soubory.length} souborů prošlo kontrolou bez nálezu — `
-      + "dávku lze předat ICZ", "ok");
+    stav("s5", `${soubory.length} souborů prošlo kontrolou bez nálezu`
+      + (maSchema() ? " a odpovídá schématu NSESSS" : " (bez validace proti schématu)")
+      + " — dávku lze předat ICZ", "ok");
     el("k5").classList.add("hotovo");
     el("nalezy").innerHTML = "";
   } else {
@@ -2054,6 +2192,8 @@ if (!window.showDirectoryPicker) {
 }
 naplnPlan();
 S.ulozenoKdy = nactiUlozenaFM();
+nactiXSD();
+vypisXSD();
 ohlasCiselniky();
 /* Čas poslední změny souboru, jak ho hlásí server. Na GitHub Pages je to
    okamžik nasazení, takže je podle něj poznat, jestli prohlížeč podstrčil

@@ -58,9 +58,30 @@ obsahuje hodně, se hodí k otestování importu, ne k ostré migraci — tyté�
 veřejně dostupná. Po nahrání snapshotu z OrgAdminu se jména doplní jen ve
 vašem prohlížeči.
 
+## Validace proti schématu NSESSS
+
+Krok 5 validuje hotovou dávku proti schématu týmž libxml2, jakým ji kontroluje
+ICZ — přeloženým do WebAssembly (`vendor/`, [xmllint-wasm](https://github.com/vasilich6107/xmllint-wasm),
+MIT, viz `vendor/COPYING`). Nativní XSD validaci prohlížeče nemají.
+
+**Schéma samo v repozitáři není**: poslala ho ICZ a repozitář je veřejný.
+Nahrává se v kroku 1 (`ermsAsynU.xsd` a `ermsTypes.xsd`) a pamatuje se
+v prohlížeči. Dva kusy jsou naopak naše a jsou v `index.html` natvrdo:
+
+- kořenové schéma pro prvek `UdalostiRequest`, protože `ermsAsynU.xsd` jeho
+  deklaraci neobsahuje — ta je v souboru, který ICZ neposlala. Tvar je podle
+  pokynu ICZ z 18. 12. (`Zdroj="iczmig" Cil="desues"`, bez atributu `Poradi`);
+- náhrada za ISDS `dmBaseTypes.xsd`, ze kterého se používají jen typy `tIdDm`
+  a `tIdDb`. Je definovaná volně, jen s minimální délkou 1, aby neprošel
+  prázdný `dmID`. Nahraný originál má přednost.
+
+Validuje se kopie bez base64 obsahu komponent — schéma u nich kontroluje jen
+to, že jsou to base64, takže výsledek je stejný a vejde se do paměti i u velké
+dávky (u testovaného spisu 1078 kB → 72 kB).
+
 ## Nepotvrzené hodnoty
 
-Kód spisového plánu `SP2027_URU` je odhad; až ICZ sdělí, jak plán v eSpis G2
-skutečně pojmenovala, je to jedna konstanta v `index.html`. Obsah komponent
-se zapisuje jako base64 přímo do XML — ICZ preferuje odkaz na soubor na
-disku, ale z dodaného vzoru nejde vyčíst, do kterého tagu cesta patří.
+Obsah komponent se zapisuje jako base64 přímo do XML — ICZ preferuje odkaz na
+soubor na disku, ale z dodaného vzoru nejde vyčíst, do kterého tagu cesta
+patří. Otevřený je také dotaz na hybridní formu dokumentu (`FormaDokumentu`
+`H`) — zatím z našich dat vychází vždy `A`, nebo `E`.
