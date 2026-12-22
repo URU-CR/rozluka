@@ -624,6 +624,15 @@ function detiSpisu(s) {
    Smysl toho dělení je praktický: původci se posílá jen pravá hromádka.
    Seznam, kde je většina věcí, se kterými nemůže pohnout, nikdo nepřečte. */
 
+/** Je dokument v tomto stavu vyřízený? Pozor na to, že „nevyrizen“ obsahuje
+    podřetězec „vyriz“ — dřívější test /vyriz|uzavr/ proto na nevyřízený
+    dokument odpovídal ano. U dávky z MPO, která je celá nevyřízená, to
+    znamenalo falešný nález v kontrole zdroje a přepis stavu zásilek
+    z „nevypraveno“ na „vypraveno“ u živých řízení. */
+const STAVY_VYRIZENY = new Set(["vyrizen", "uzavren", "predanDoSpisovny",
+  "predanDoArchivu", "skartovan"]);
+const jeVyrizeny = stav => STAVY_VYRIZENY.has((stav || "").trim());
+
 function kontrolaZdroje() {
   const puvodce = [], my = [];
   const pridej = (kam, kde, co) => kam.push({ kde, co });
@@ -641,7 +650,7 @@ function kontrolaZdroje() {
     // Vlastník: u Atheny se dá dohledat z historie, u Ginisu ne.
     if (!d.vlastnik) pridej(puvodce, kde, "chybí vlastník (VlastniKdo)");
 
-    if (/vyriz|uzavr/.test(stav) && !vyr)
+    if (jeVyrizeny(stav) && !vyr)
       pridej(puvodce, kde, `stav „${stav}“, ale chybí datum vyřízení `
         + "— doplníme podle pravidla ICZ, správné datum zná jen původce");
 
@@ -1733,7 +1742,7 @@ async function zapisZasilky(zapis, p, znacka, o) {
         let st = txt(zi, "StavZasilky");
         /* Vyřízený dokument musí mít všechna vypravení ve finálním stavu —
            nevypraveno finální není. ICZ to vytkla u MMR-20521/2015-83/1. */
-        if (st === "nevypraveno" && /vyriz|uzavr/.test(stavDok)) {
+        if (st === "nevypraveno" && jeVyrizeny(stavDok)) {
           zapisProt(znacka, o, "StavZasilky", "srovnáno — dokument je "
             + `\u201e${stavDok}\u201c, vypravení nesmí zůstat nefinální`,
             st, "vypraveno", true);
