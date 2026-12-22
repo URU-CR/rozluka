@@ -1494,6 +1494,7 @@ async function kopirujObsah(file, zapis) {
 async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udalost) {
   const p = d.prvek, o = d.cj || d.id;
   const vytvoreno = sZonou(txt(p, "DatumCasVytvoreni"));
+  const stavDok = stavZeZdroje(p, "StavDokumentu", znacka, o);
   const v = datumVyrizeni(d), vyrizeno = v.datum;
   zapisProt(znacka, o, "VecnaSkupina", "doplněno", "", `${SPISOVY_PLAN}/${znak}`);
   zapisProt(znacka, o, "PodaciDenik", "doplněno", "", PODACI_DENIK);
@@ -1509,7 +1510,7 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
   if (d.zpracovatel)
     zapisProt(znacka, o, "zpracovatel u původce", "dohledáno v historii",
       d.zpracovatel, vlastnik);
-  if (!txt(p, "Vyrizeni", "DatumCasVyrizeni"))
+  if (stavDok !== "nevyrizen" && !txt(p, "Vyrizeni", "DatumCasVyrizeni"))
     zapisProt(znacka, o, "Vyrizeni",
       v.odvozene ? "odvozeno z " + v.zdroj : "doplněno", "",
       `${VYRIZENI_ZPUSOB} / ${vyrizeno}`, !v.odvozene);
@@ -1586,10 +1587,12 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
       + "            </v:Identifikator>\n          </v:dmFileLink>\n").join("")
     + "        </v:OdkazyNaSoubory>\n");
   await zapis.pis(`        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
-    + "        <v:StavDokumentu>vyrizen</v:StavDokumentu>\n        <v:Vyrizeni>\n"
-    + `          <v:ZpusobVyrizeni>${VYRIZENI_ZPUSOB}</v:ZpusobVyrizeni>\n`
-    + `          <v:DatumCasVyrizeni>${esc(vyrizeno)}</v:DatumCasVyrizeni>\n`
-    + "        </v:Vyrizeni>\n      </v:ProfilDokumentu>\n      <v:Autorizace>\n"
+    + `        <v:StavDokumentu>${esc(stavDok)}</v:StavDokumentu>\n`
+    + (stavDok === "nevyrizen" ? "" : "        <v:Vyrizeni>\n"
+      + `          <v:ZpusobVyrizeni>${VYRIZENI_ZPUSOB}</v:ZpusobVyrizeni>\n`
+      + `          <v:DatumCasVyrizeni>${esc(vyrizeno)}</v:DatumCasVyrizeni>\n`
+      + "        </v:Vyrizeni>\n")
+    + "      </v:ProfilDokumentu>\n      <v:Autorizace>\n"
     + `        <v:provedlKdo>${esc(vlastnik)}</v:provedlKdo>\n`
     + `        <v:provedlKdy>${EXPORT_KDY}</v:provedlKdy>\n`
     + "      </v:Autorizace>\n    </v:DokumentPostoupeni>\n");
@@ -1935,6 +1938,29 @@ async function zapisZasilky(zapis, p, znacka, o) {
   }
 }
 
+/** Stav objektu se bere ze zdroje. Do 22. 12. tu byly obě hodnoty natvrdo —
+    dokument „vyrizen“, spis „nevyrizen“ — což vzniklo při psaní první verze
+    nad dávkou z MD, kde byly všechny dokumenty vyřízené. Na dávce z MPO, kde
+    je nevyřízených všech 71 dokumentů i všech 5 spisů, by to znamenalo
+    prohlásit běžící řízení za ukončená, vymyslet jim datum vyřízení a tím
+    jim nastartovat skartační lhůtu.
+    Když zdroj stav neuvádí, píše se „nevyrizen“: tvrdit o dokumentu, že je
+    vyřízený, bez opory v datech je ta horší ze dvou možných chyb. */
+function stavZeZdroje(p, pole, znacka, o) {
+  const s = txt(p, pole);
+  if (!s) {
+    zapisProt(znacka, o, pole, "doplněno — zdroj stav neuvádí", "", "nevyrizen", true);
+    return "nevyrizen";
+  }
+  /* „uzavren“ se přepisuje na „vyrizen“ podle rozhodnutí z 16. 12., kdy MD
+     mezi dvěma exporty hodnotu změnilo. Ostatní stavy jdou beze změny. */
+  if (s === "uzavren") {
+    zapisProt(znacka, o, pole, "přemapováno", s, "vyrizen");
+    return "vyrizen";
+  }
+  return s;
+}
+
 async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
   const p = s.prvek, puvZnak = txt(p, "VecnaSkupina", "SpisovyZnak");
   zapisProt(s.znacka, s.znacka, "VecnaSkupina",
@@ -1971,7 +1997,7 @@ async function zapisProfilSpisu(zapis, s, deti, znak, vlastnik, udalost) {
       + "          </v:DokumentIdVlozeny>\n").join("")
     + "        </v:DokumentyVlozene>\n"
     + `        <v:VlastniKdo>${esc(vlastnik)}</v:VlastniKdo>\n`
-    + "        <v:StavSpisu>nevyrizen</v:StavSpisu>\n      </v:ProfilSpisu>\n"
+    + `        <v:StavSpisu>${esc(stavZeZdroje(p, "StavSpisu", s.znacka, s.znacka))}</v:StavSpisu>\n      </v:ProfilSpisu>\n`
     + "      <v:Autorizace>\n"
     + `        <v:provedlKdo>${esc(vlastnik)}</v:provedlKdo>\n`
     + `        <v:provedlKdy>${EXPORT_KDY}</v:provedlKdy>\n`
