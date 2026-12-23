@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="../favicon.ico?v=1" sizes="any">
+<link rel="icon" type="image/png" sizes="64x64" href="../favicon.png?v=1">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg?v=1">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png?v=1">
 <title>Spisová rozluka — transformace dávky</title>
 <style>
 /* Pracovní stůl pro přípravu migrační dávky: načtení, rozhodnutí, zápis,
@@ -2194,8 +2198,14 @@ async function zkontrolujVystup(dir) {
          Vyrizeni chybí, txt() vrátí prázdný řetězec — a ten je v porovnání
          menší než jakékoli datum, takže se nález dřív vypsal u každého
          nevyřízeného dokumentu. Na dávce z MPO to bylo 71 z 71. */
-      const dv = txt(d, "Vyrizeni", "DatumCasVyrizeni");
-      if (dv && dv < txt(d, "DatumCasVytvoreni"))
+      /* Porovnává se jen datum, ne celé razítko. MD eviduje datum vyřízení
+         bez času a export doplní půlnoc, takže dokument vzniklý v 9:24 má
+         vyřízení téhož dne v 00:00 — na celém razítku by to vyšlo jako
+         vyřízení před vznikem u většiny dokumentů. Stejně to dělá i sesterské
+         pravidlo v kontrole zdroje. */
+      const dv = txt(d, "Vyrizeni", "DatumCasVyrizeni").slice(0, 10);
+      const dvz = txt(d, "DatumCasVytvoreni").slice(0, 10);
+      if (dv && dvz && dv < dvz)
         nalezy.push(`${cj}: vyřízení je starší než vznik`);
       for (const l of vse(d, "dmFileLink")) {
         const id = txt(l, "Identifikator", "HodnotaID");
