@@ -826,7 +826,9 @@ function kontrolaZdroje() {
       // Prvky se jmenují PopisneCislo a OrientacniCislo. Při prvním pokusu
       // jsem je hledal pod obrácenými názvy a kontrola hlásila jako vadnou
       // každou adresu v dávce.
-      if (txt(a, "Obec") && !txt(a, "PopisneCislo") && !txt(a, "OrientacniCislo"))
+      if (zastupnaAdresa(a)) pridej(my, kde, "zástupná adresa bez doručovací "
+        + "informace — vynecháme a ponecháme elektronickou adresu");
+      else if (txt(a, "Obec") && !txt(a, "PopisneCislo") && !txt(a, "OrientacniCislo"))
         pridej(puvodce, kde, `adresa v obci ${txt(a, "Obec")} nemá číslo popisné`);
     }
   }
@@ -1623,6 +1625,21 @@ const PORADI_SUBJEKT = ["ObchodniNazev", "IC", "DatumNarozeni", "MistoNarozeni",
 const PORADI_ADRESA = ["Obec", "CastObce", "MestskaCast", "Ulice",
   "EvidencniCislo", "OrientacniCislo", "PopisneCislo", "Psc", "Zeme"];
 
+/** Zástupná adresa: zdroj ji vyplnil jen proto, aby pole nezůstalo prázdné,
+    ale nenese žádnou doručovací informaci — obec „Neuvedeno“ nebo prázdná,
+    PSČ 99999, bez ulice a bez jakéhokoli čísla. V dávce z MPO jsou takové
+    adresy u tří kontaktních osob organizací, se kterými se jednalo mailem;
+    skutečnou adresu nikdo nikdy nepotřeboval a dohledávat ji by znamenalo
+    připsat pracovnímu kontaktu bydliště soukromé osoby. Taková adresa se
+    do výstupu nepíše a subjektu zůstane jeho elektronická adresa. */
+function zastupnaAdresa(a) {
+  const h = pole => (txt(a, pole) || "").trim();
+  if (h("PopisneCislo") || h("OrientacniCislo") || h("EvidencniCislo")) return false;
+  if (h("Ulice")) return false;
+  const obec = h("Obec"), psc = h("Psc").replace(/\s/g, "");
+  return !obec || /^neuveden/i.test(obec) || /^(99999|00000)$/.test(psc);
+}
+
 /** Poštovní adresa. TypAdresy je výčet, ve kterém sídlo právnické osoby je
     SidloFirmy — hodnota „Sidlo“, kterou jsme tu dřív dosazovali sami, ve
     schématu vůbec není a ICZ ji vytkla. Prázdný element se nepíše, je
@@ -1693,8 +1710,14 @@ function subjektXml(s, mez, znacka, o) {
   }
   const adresy = dite(s, "Adresy");
   out += `${mez}  <v:Adresy>\n`;
-  for (const a of vse(adresy, "AdresaPostovni"))
+  for (const a of vse(adresy, "AdresaPostovni")) {
+    if (zastupnaAdresa(a)) {
+      zapisProt(znacka, o, "AdresaPostovni", "vynecháno — zástupná adresa bez "
+        + "doručovací informace", `${kdo}: ${txt(a, "Obec")} ${txt(a, "Psc")}`, "");
+      continue;
+    }
     out += adresaPostovniXml(a, `${mez}    `, typ, znacka, o, kdo);
+  }
   for (const a of vse(adresy, "AdresaDS")) out += adresaDSXml(a, `${mez}    `);
   for (const a of vse(adresy, "AdresaElektronicka"))
     out += adresaElektronickaXml(a, `${mez}    `);
@@ -1723,10 +1746,17 @@ function adresatXml(prvek, jmeno, mez, znacka, o) {
     // Adresa je povinná a musí být právě jedna. Když ji zdroj nemá, vezme se
     // první známá adresa subjektu; jinak by celý blok schématem neprošel.
     const adresy = dite(s, "Adresy");
-    const ap = dite(adresy, "AdresaPostovni"), ds = dite(adresy, "AdresaDS");
+    const vsechny = vse(adresy, "AdresaPostovni");
+    const ap = vsechny.find(x => !zastupnaAdresa(x));
+    const ds = dite(adresy, "AdresaDS"), ae = dite(adresy, "AdresaElektronicka");
     if (ap) vnitrek = adresaPostovniXml(ap, `${mez}    `, txt(s, "TypSubjektu"),
       znacka, o, txt(s, "ObchodniNazev"));
     else if (ds) vnitrek = adresaDSXml(ds, `${mez}    `);
+    else if (ae) vnitrek = adresaElektronickaXml(ae, `${mez}    `);
+    // Adresa je ve schématu povinná, takže když nic jiného není, zapíše se
+    // i ta zástupná — prázdný blok by dávku neprošel.
+    else if (vsechny.length) vnitrek = adresaPostovniXml(vsechny[0],
+      `${mez}    `, txt(s, "TypSubjektu"), znacka, o, txt(s, "ObchodniNazev"));
     if (vnitrek) zapisProt(znacka, o, `${jmeno}/Adresa`, "doplněno ze subjektu",
       "", "první známá adresa", true);
   }
