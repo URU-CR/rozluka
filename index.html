@@ -2038,7 +2038,12 @@ async function zkontrolujVystup(dir) {
       if (!txt(d, "VlastniKdo")) nalezy.push(`${cj}: chybí vlastník`);
       if (txt(d, "StavDokumentu") === "vyrizen" && !txt(d, "Vyrizeni", "DatumCasVyrizeni"))
         nalezy.push(`${cj}: vyřízený dokument bez data vyřízení`);
-      if (txt(d, "Vyrizeni", "DatumCasVyrizeni") < txt(d, "DatumCasVytvoreni"))
+      /* Jen když datum vyřízení vůbec je. U nevyřízeného dokumentu blok
+         Vyrizeni chybí, txt() vrátí prázdný řetězec — a ten je v porovnání
+         menší než jakékoli datum, takže se nález dřív vypsal u každého
+         nevyřízeného dokumentu. Na dávce z MPO to bylo 71 z 71. */
+      const dv = txt(d, "Vyrizeni", "DatumCasVyrizeni");
+      if (dv && dv < txt(d, "DatumCasVytvoreni"))
         nalezy.push(`${cj}: vyřízení je starší než vznik`);
       for (const l of vse(d, "dmFileLink")) {
         const id = txt(l, "Identifikator", "HodnotaID");
