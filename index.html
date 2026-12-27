@@ -490,6 +490,36 @@ function naplnPlan() {
     + `${esc(p.kod)} — ${esc(p.nazev)}</option>`).join("");
 }
 
+/* ================================================================ původce
+
+   Obě spisové služby jsou Ginis a dávky mají stejný tvar, liší se předponou
+   identifikátorů: MDCR… je MD, MIPO… je MPO. Předpona bývá v identifikátoru
+   i v názvu souboru, stačí kterékoli z toho. Když není nikde, rozhodne začátek
+   spisové značky. */
+const PUVODCI = {
+  MD: { zdroj: "MIG_MD", pid: /(^|[^A-Z0-9])MDCR[A-Z0-9]{5,}/i, znacka: /^MD[^A-Z]/i },
+  MPO: { zdroj: "MIG_MPO", pid: /(^|[^A-Z0-9])MIPO[A-Z0-9]{5,}/i, znacka: /^MPO[^A-Z]/i },
+};
+
+function urciPuvodce() {
+  const objekty = [...S.spisy.values(), ...S.dokumenty.values()];
+  const kolik = test => Object.fromEntries(Object.keys(PUVODCI)
+    .map(k => [k, test(PUVODCI[k])]).filter(([, n]) => n));
+  const podlePid = kolik(d => objekty.filter(o => d.pid.test(o.id) || d.pid.test(o.soubor)).length);
+  const podleZnacky = kolik(d => [...S.spisy.values()].filter(s => d.znacka.test(s.znacka)).length);
+  const zaklad = Object.keys(podlePid).length ? podlePid : podleZnacky;
+  const kdo = Object.keys(zaklad);
+  if (kdo.length > 1) return { chyba: "Ve složce jsou soubory z víc úřadů ("
+    + kdo.map(k => `${k}: ${zaklad[k]}`).join(", ") + " spisů a dokumentů). "
+    + "Každý úřad má v dávce vlastní označení, zpracujte je proto každý zvlášť." };
+  if (!kdo.length) return { chyba: "Nejde poznat, ze kterého úřadu dávka je — "
+    + "identifikátory nezačínají MDCR ani MIPO a spisové značky MD ani MPO. "
+    + "Bez toho by spisy v eSpisu nesly nesprávné označení původu." };
+  const cizi = Object.entries(podleZnacky).filter(([k]) => k !== kdo[0])
+    .reduce((n, [, x]) => n + x, 0);
+  return { kod: kdo[0], zdroj: PUVODCI[kdo[0]].zdroj, cizi };
+}
+
 /* ============================================================ čtení dávky */
 
 const OKRAJ = 65536;
@@ -596,8 +626,26 @@ el("vDavka").onchange = async e => {
     vypisPrehled();
     return;
   }
-  el("zdrojSpatne").hidden = true;
-  stav("s2", `${xml.length} souborů · ${S.spisy.size} spisů · `
+  const pu = urciPuvodce();
+  if (pu.chyba) {
+    el("zdrojSpatne").hidden = false;
+    el("zdrojSpatne").textContent = pu.chyba;
+    stav("s2", "dávku nelze zpracovat — viz upozornění nahoře na stránce", "chyba");
+    S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+    el("k3").hidden = true; el("k4").hidden = true;
+    el("k2").classList.remove("hotovo"); el("kontrolaZdroje").hidden = true;
+    vypisPrehled();
+    return;
+  }
+  el("zdrojSpatne").hidden = !pu.cizi;
+  if (pu.cizi) el("zdrojSpatne").textContent = `Dávka je podle identifikátorů `
+    + `z ${pu.kod}, ale ${pu.cizi} spisů má značku jiného úřadu. Prověřte je.`;
+  // Rozhodnutí předchozího úřadu se nesmí přenést na dalšího.
+  if (S.puvodce && S.puvodce !== pu.kod) {
+    S.rozhodnutiZnak.clear(); S.rozhodnutiVlastnik.clear();
+  }
+  S.puvodce = pu.kod; ZDROJ_ID = pu.zdroj;
+  stav("s2", `Původce: ${pu.kod}, označení ${ZDROJ_ID} · ${xml.length} souborů · ${S.spisy.size} spisů · `
     + `${S.dokumenty.size} dokumentů · ${S.komponenty.size} komponent`, "ok");
   el("k2").classList.add("hotovo");
   el("k3").hidden = false; el("k4").hidden = false;
@@ -941,6 +989,8 @@ function radkyPrehledu(listy, soubor) {
   return { radky, potize };
 }
 
+/* Předponu úřadu nese název souboru, v identifikátoru uvnitř být nemusí. */
+const klicPid = s => String(s || "").toUpperCase().replace(/^(MDCR|MIPO)/, "");
 const klicZnacky = s => bezHacku(s).replace(/[^a-z0-9]+/g, "/");
 
 /** Dokumenty, ke kterým v dávce není ani jeden soubor. Stejné pravidlo jako
@@ -965,10 +1015,10 @@ function porovnejPrehled() {
 
   const podlePid = new Map(), podleZnacky = new Map();
   for (const s of S.spisy.values()) {
-    podlePid.set(s.id.toUpperCase(), s);
+    podlePid.set(klicPid(s.id), s);
     if (s.znacka) podleZnacky.set(klicZnacky(s.znacka), s);
   }
-  const dokPid = new Map([...S.dokumenty.values()].map(d => [d.id.toUpperCase(), d]));
+  const dokPid = new Map([...S.dokumenty.values()].map(d => [klicPid(d.id), d]));
   const formaNastroje = new Map(), spisDokumentu = new Map();
   for (const s of S.spisy.values()) {
     const deti = detiSpisu(s);
@@ -990,8 +1040,8 @@ function porovnejPrehled() {
         continue;
       }
       videno.set(klic, r);
-      const d = dokPid.get(r.pid);
-      if (d && !podlePid.has(r.pid)) {
+      const pid = klicPid(r.pid), d = pid && dokPid.get(pid);
+      if (d && !podlePid.has(pid)) {
         v.dokumentu++;
         const f = souboryDokumentu(d).dodano ? "E" : "A";
         if (r.forma && r.forma !== f)
@@ -1001,7 +1051,7 @@ function porovnejPrehled() {
       // Řádek za dokument, který v dávce není: nesmí se podle značky přilepit
       // na spis a přepsat mu formu.
       const jeDokument = /dokument|pisemnost|original/.test(bezHacku(r.formaText));
-      let s = podlePid.get(r.pid);
+      let s = pid ? podlePid.get(pid) : null;
       if (!s && !jeDokument && r.znacka && (s = podleZnacky.get(klicZnacky(r.znacka)))) {
         v.jenZnackou++;
         if (r.pid) v.potize.push(`${r.znacka}: PID v přehledu je ${r.pid}, v dávce ${s.id}`);
@@ -1312,7 +1362,9 @@ function kresliRozhodnuti() {
    odvozený ze ZDROJ_ID. Když se ZDROJ_ID změní — a muselo, NSESSS ho
    omezuje na 10 znaků — uložená rozhodnutí by se jinak ztratila. Proto
    se při načtení sáhne i po dřívějších klíčích. */
-const ZDROJ_ID_DRIVE = ["MIGRACE_MD"];
+/* MPO se do 27. 12. ukládalo společně s MD, převezme se z něj jen to, co se
+   týká načtené dávky. */
+const ZDROJ_ID_DRIVE = { MIG_MD: ["MIGRACE_MD"], MIG_MPO: ["MIG_MD", "MIGRACE_MD"] };
 const klicRoz = (id = ZDROJ_ID) => `rozluka.rozhodnuti.${id}`;
 
 function ulozRozhodnuti() {
@@ -1328,9 +1380,18 @@ function nactiRozhodnuti() {
   try {
     let u = JSON.parse(localStorage.getItem(klicRoz()) || "null");
     if (!u) {
-      for (const stary of ZDROJ_ID_DRIVE) {
+      for (const stary of ZDROJ_ID_DRIVE[ZDROJ_ID] || []) {
         u = JSON.parse(localStorage.getItem(klicRoz(stary)) || "null");
-        if (u) { localStorage.setItem(klicRoz(), JSON.stringify(u)); break; }
+        if (u) {
+          const znacky = new Set([...S.spisy.values()].map(s => s.znacka));
+          const vl = new Set([...S.dokumenty.values()].map(d => d.vlastnik)
+            .concat([...S.spisy.values()].map(s => txt(s.prvek, "VlastniKdo"))));
+          const jen = (o, m) => Object.fromEntries(
+            Object.entries(o || {}).filter(([k]) => m.has(k)));
+          if (ZDROJ_ID === "MIG_MPO")
+            u = { znaky: jen(u.znaky, znacky), vlastnici: jen(u.vlastnici, vl) };
+          localStorage.setItem(klicRoz(), JSON.stringify(u)); break;
+        }
       }
     }
     if (!u) return;
@@ -1364,7 +1425,7 @@ el("tlUlozRozh").onclick = () => {
     znaky: Object.fromEntries(S.rozhodnutiZnak),
     vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
   };
-  stahni("rozhodnuti.json", JSON.stringify(data, null, 2), "application/json");
+  stahni(`rozhodnuti_${S.puvodce}.json`, JSON.stringify(data, null, 2), "application/json");
 };
 el("tlNactiRozh").onclick = () => el("vRozh").click();
 el("vRozh").onchange = async e => {
@@ -1490,7 +1551,9 @@ const CAS_DORUCENI = "00:00:00.000+01:00";
    6 znaků, a naše dřívější "MIGRACE" mělo sedm. */
 const DAVKA_ZDROJ = "iczmig";   // ERMS, které dávku připravuje
 const DAVKA_CIL = "desues";     // ERMS, které ji zpracovává
-const ZDROJ_ID = "MIG_MD";
+/* Stránka je společná pro oba úřady s Ginisem, označení se proto řídí tím,
+   čí dávka je načtená — viz urciPuvodce(). Bez něj se dávka nezapíše. */
+let ZDROJ_ID = "";
 const PODACI_DENIK = "PD";    // kód podacího deníku v eSpis G2 na DESÚ
 /* Autorizace událostí nese okamžik, kdy dávka vznikla — tedy teď. */
 const EXPORT_KDY = (() => {
@@ -1658,7 +1721,7 @@ el("tlZapis").onclick = async () => {
     "Nová hodnota", "Smyšlená"];
   const csv = "﻿" + [hlav, ...protokol].map(r =>
     r.map(x => '"' + String(x ?? "").replace(/"/g, '""') + '"').join(";")).join("\n");
-  const zp = await otevriZapis(dir, "protokol.csv");
+  const zp = await otevriZapis(dir, `protokol_${S.puvodce}.csv`);
   await zp.pis(csv); await zp.zavri();
 
   el("barva4").style.width = "100%";
