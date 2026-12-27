@@ -293,6 +293,13 @@ function stav(kde, text, trida = "") {
   const d = el(kde); d.textContent = text; d.className = "stav " + trida;
 }
 
+/** Volání deníku ostrých dávek (denik.js). Deník je jen pozorovatel — jeho
+    chyba ani chybějící soubor nesmí zastavit převod. */
+function doDeniku(co, ...data) {
+  try { if (typeof Denik !== "undefined") Denik[co](...data); }
+  catch (e) { console.warn("deník:", e); }
+}
+
 /* ================================================================ číselníky */
 
 function ctiCsv(text) {
@@ -566,6 +573,7 @@ el("vDavka").onchange = async e => {
   const xml = [...e.target.files].filter(f => /\.xml$/i.test(f.name));
   if (!xml.length) { stav("s2", "Ve složce nejsou žádné XML soubory.", "chyba"); return; }
   S.soubory = new Map(xml.map(f => [f.name, f]));
+  const zacatek = performance.now(); doDeniku("novaDavka");
   S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
   // Závěr kontroly patří k předchozí dávce, u nové by mátl.
   S.proslo = null; el("k5").classList.remove("hotovo"); el("nalezy").innerHTML = "";
@@ -657,6 +665,7 @@ el("vDavka").onchange = async e => {
   predvyplnVlastniky();
   kresliRozhodnuti();
   vypisKontroluZdroje();
+  doDeniku("nacteno", performance.now() - zacatek);
   vypisPrehled();
 };
 
@@ -821,7 +830,7 @@ function vypisKontroluZdroje() {
     videno.add(k); return true;
   });
   const my = vse.my;
-  S.nalezyPuvodce = puvodce;
+  S.nalezyPuvodce = puvodce; S.nalezyMy = my;
   const radek = (x, mono) => `<li>${mono ? `<span class="mono">${esc(x.kde)}</span> — ` : `<strong>${esc(x.kde)}</strong> `}${esc(x.co)}</li>`;
   el("kontrolaZdroje").hidden = false;
   el("kontrolaZdroje").innerHTML =
@@ -1118,6 +1127,7 @@ function vypisPrehled() {
   }
   const v = porovnejPrehled();
   vypisZaverKontroly();
+  if (v.nahrano) doDeniku("prehled", v);
   box.hidden = false;
   const LIMIT = 50;
   const tab = (hlava, radky) => `<div class="obal-t prTab"><table class="t"><tr>`
@@ -1710,6 +1720,7 @@ el("tlZapis").onclick = async () => {
     }
   }
   S.vystup = dir;
+  const zacatek = performance.now();
   S.hotoveSoubory = [];
   el("soubory").hidden = true; el("soubory").innerHTML = "";
   protokol = [];
@@ -1741,6 +1752,7 @@ el("tlZapis").onclick = async () => {
   el("k4").classList.add("hotovo");
   if (!dir) vypisSoubory();
   el("k5").hidden = false;
+  doDeniku("zapsano", performance.now() - zacatek, protokol);
   await zkontrolujVystup(dir);
 };
 
@@ -2511,6 +2523,7 @@ function vypisZaverKontroly() {
 
 async function zkontrolujVystup(dir) {
   S.proslo = null; el("k5").classList.remove("hotovo");
+  const zacatek = performance.now();
   stav("s5", "kontroluji vyrobenou dávku…");
   const soubory = [];
   if (dir) {
@@ -2575,6 +2588,7 @@ async function zkontrolujVystup(dir) {
       }
     }
   }
+  doDeniku("zkontrolovano", performance.now() - zacatek, soubory, nalezy, maSchema());
   if (!nalezy.length) {
     S.proslo = `${soubory.length} souborů prošlo kontrolou bez nálezu`
       + (maSchema() ? " a odpovídá schématu NSESSS" : " (bez validace proti schématu)");
@@ -2783,5 +2797,6 @@ ohlasCiselniky();
    starou verzi z cache. Nic se tedy neudržuje ručně. */
 el("verze").textContent = document.lastModified;
 </script>
+<script src="denik.js?v=1"></script>
 </body>
 </html>

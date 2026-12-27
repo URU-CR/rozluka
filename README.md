@@ -48,6 +48,17 @@ neodpovídá, a výsledek rovnou zkontroluje.
 5. **Kontrola** — hotová dávka se ověří proti podmínkám ICZ. Verze pro Ginis
    předání doporučí, jen když dávka souhlasí i s přehledem spisů od původce.
 
+## Deník ostrých dávek
+
+`denik.js` je jediný kód společný oběma stránkám. Jen pozoruje: stránky ho
+volají přes `doDeniku()`, které jeho chyby spolkne, a bez něj převod funguje
+dál. U dávek, které člověk označí za ostré, zapisuje časy, velikosti, počty
+a druhy vad, předání ICZ, vrácení a potvrzení importu. Ukládá se do úložiště
+prohlížeče bez jmen, čísel jednacích a názvů souborů; ruční poznámky jsou na
+tom, kdo je píše. Export je do Excelu, záloha do JSON.
+
+Při změně `denik.js` zvyšte číslo v `denik.js?v=` na obou stránkách.
+
 ## Co je potřeba vědět
 
 **Data nikam neodcházejí.** Stránka je statická, všechno se zpracuje
