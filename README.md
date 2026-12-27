@@ -45,7 +45,8 @@ neodpovídá, a výsledek rovnou zkontroluje.
    spisech. Přiřazení vlastníků je převodník, dá se uložit a u další dávky
    načíst.
 4. **Zápis** — jeden XML na spis plus protokol o všech změnách.
-5. **Kontrola** — hotová dávka se ověří proti podmínkám ICZ.
+5. **Kontrola** — hotová dávka se ověří proti podmínkám ICZ. Verze pro Ginis
+   předání doporučí, jen když dávka souhlasí i s přehledem spisů od původce.
 
 ## Co je potřeba vědět
 

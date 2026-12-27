@@ -567,6 +567,9 @@ el("vDavka").onchange = async e => {
   if (!xml.length) { stav("s2", "Ve složce nejsou žádné XML soubory.", "chyba"); return; }
   S.soubory = new Map(xml.map(f => [f.name, f]));
   S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+  // Závěr kontroly patří k předchozí dávce, u nové by mátl.
+  S.proslo = null; el("k5").classList.remove("hotovo"); el("nalezy").innerHTML = "";
+  stav("s5", "čeká na zápis dávky v kroku 4");
   let zAtheny = 0;
 
   for (let i = 0; i < xml.length; i++) {
@@ -706,6 +709,11 @@ function kontrolaZdroje() {
   const puvodce = [], my = [];
   const pridej = (kam, kde, co) => kam.push({ kde, co });
 
+  // Zástupné adresy se opakují u každé zásilky; vypíšou se jedním souhrnným
+  // řádkem, jednotlivě jsou v protokolu.
+  let zastupnych = 0;
+  const sZastupnou = new Set();
+
   // --- co musí opravit původce ---
   for (const d of S.dokumenty.values()) {
     const kde = d.cj || d.id;
@@ -750,8 +758,7 @@ function kontrolaZdroje() {
       // Prvky se jmenují PopisneCislo a OrientacniCislo. Při prvním pokusu
       // jsem je hledal pod obrácenými názvy a kontrola hlásila jako vadnou
       // každou adresu v dávce.
-      if (zastupnaAdresa(a)) pridej(my, kde, "zástupná adresa bez doručovací "
-        + "informace — vynecháme a ponecháme elektronickou adresu");
+      if (zastupnaAdresa(a)) { zastupnych++; sZastupnou.add(d.id); }
       else if (txt(a, "Obec") && !txt(a, "PopisneCislo") && !txt(a, "OrientacniCislo"))
         pridej(puvodce, kde, `adresa v obci ${txt(a, "Obec")} nemá číslo popisné`);
     }
@@ -790,6 +797,8 @@ function kontrolaZdroje() {
     if (zn && !S.rozhodnutiZnak.has(s.znacka)) pocty.neznamyZnak++;
   }
   const popisy = [
+    [zastupnych, `zástupných adres bez doručovací informace (dokumentů: `
+      + `${sZastupnou.size}) — vynecháme a ponecháme elektronickou adresu`],
     [pocty.main, "dokumentů má víc než jednu hlavní komponentu — ponecháme jednu"],
     [pocty.meta, "komponent s metatypem meta — převedeme na přílohu"],
     [pocty.dorucenka, "doručenek bez metatypu dorucenka — přeznačíme"],
@@ -1108,6 +1117,7 @@ function vypisPrehled() {
     return;
   }
   const v = porovnejPrehled();
+  vypisZaverKontroly();
   box.hidden = false;
   const LIMIT = 50;
   const tab = (hlava, radky) => `<div class="obal-t prTab"><table class="t"><tr>`
@@ -2471,7 +2481,36 @@ async function validujSchematem(text, jmeno) {
     .trim());
 }
 
+/** Závěr kroku 5. Schéma ani podmínky ICZ nepoznají, že je spis zapsaný
+    v nesprávné formě — to ukáže jen přehled od původce. Bez něj, nebo když
+    s dávkou nesouhlasí, se proto předání nedoporučí. Volá se i po načtení
+    přehledu, takže na pořadí nezáleží. */
+function vypisZaverKontroly() {
+  if (!S.proslo) return;
+  const v = porovnejPrehled(), duvody = [];
+  if (!v.nahrano) duvody.push("v kroku 2 není načtený přehled spisů od původce, "
+    + "takže není ověřená forma spisů");
+  else {
+    if (v.formy.length) duvody.push(`forma nesouhlasí s přehledem (${v.formy.length}×)`);
+    if (v.chybiVPrehledu.length)
+      duvody.push(`v přehledu chybí spisy, které v dávce jsou (${v.chybiVPrehledu.length}×)`);
+    if (v.chybiVDavce.length)
+      duvody.push(`v dávce chybí položky z přehledu (${v.chybiVDavce.length}×)`);
+    if (v.potize.length) duvody.push(`přehled má nevyjasněné řádky (${v.potize.length}×)`);
+  }
+  stav("s5", S.proslo + (duvody.length ? " — dávku zatím nepředávejte ICZ"
+    : " — dávku lze předat ICZ"), duvody.length ? "chyba" : "ok");
+  el("k5").classList.toggle("hotovo", !duvody.length);
+  el("nalezy").innerHTML = duvody.length
+    ? '<ul style="margin:0;padding-left:18px;font-size:13px">'
+      + duvody.map(x => `<li>${esc(x)}</li>`).join("") + "</ul>"
+      + (v.nahrano ? '<p style="font-size:13px;color:var(--sl)">Podrobnosti jsou '
+        + "v kroku 2 pod přehledem spisů.</p>" : "")
+    : "";
+}
+
 async function zkontrolujVystup(dir) {
+  S.proslo = null; el("k5").classList.remove("hotovo");
   stav("s5", "kontroluji vyrobenou dávku…");
   const soubory = [];
   if (dir) {
@@ -2537,11 +2576,9 @@ async function zkontrolujVystup(dir) {
     }
   }
   if (!nalezy.length) {
-    stav("s5", `${soubory.length} souborů prošlo kontrolou bez nálezu`
-      + (maSchema() ? " a odpovídá schématu NSESSS" : " (bez validace proti schématu)")
-      + " — dávku lze předat ICZ", "ok");
-    el("k5").classList.add("hotovo");
-    el("nalezy").innerHTML = "";
+    S.proslo = `${soubory.length} souborů prošlo kontrolou bez nálezu`
+      + (maSchema() ? " a odpovídá schématu NSESSS" : " (bez validace proti schématu)");
+    vypisZaverKontroly();
   } else {
     stav("s5", `${nalezy.length} nálezů`, "chyba");
     el("nalezy").innerHTML = '<ul style="margin:0;padding-left:18px;font-size:13px">'
