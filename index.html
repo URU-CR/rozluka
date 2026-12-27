@@ -111,6 +111,21 @@ se neodesílají.</p>
   </div>
   <div class="stav" id="s2"></div>
   <div id="kontrolaZdroje" style="margin-left:30px;margin-top:10px" hidden></div>
+<style>
+.obal-t.prTab{margin-left:0;overflow-x:auto}
+#prehled ul.n{margin:4px 0;padding-left:18px;font-size:13px}
+</style>
+  <h3>Přehled spisů od původce</h3>
+  <p>Seznam předávaných spisů s formou (analogový, hybridní, digitální) jako
+  xlsx nebo CSV. Můžete vybrat víc souborů najednou. Porovná se s dávkou; obsahuje
+  jména, proto se nikam neukládá a po zavření stránky ho načtete znovu.</p>
+  <div class="rada" style="margin-top:8px">
+    <button class="tl" id="tlPrehled">Načíst přehled spisů…</button>
+    <button class="tl" id="tlPrehledPryc" hidden>Odebrat přehled</button>
+    <input type="file" id="vPrehled" accept=".xlsx,.csv" multiple>
+  </div>
+  <div class="stav" id="sPrehled"></div>
+  <div id="prehled" style="margin-left:30px;margin-top:10px" hidden></div>
 </section>
 
 <!-- 3 -->
@@ -578,6 +593,7 @@ el("vDavka").onchange = async e => {
     S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
     el("k3").hidden = true; el("k4").hidden = true;
     el("k2").classList.remove("hotovo");
+    vypisPrehled();
     return;
   }
   el("zdrojSpatne").hidden = true;
@@ -590,6 +606,7 @@ el("vDavka").onchange = async e => {
   predvyplnVlastniky();
   kresliRozhodnuti();
   vypisKontroluZdroje();
+  vypisPrehled();
 };
 
 /* ============================================================= rozhodnutí */
@@ -771,6 +788,391 @@ function vypisKontroluZdroje() {
     a.click();
   };
 }
+
+/* ==================================================== přehled spisů původce
+
+   Seznam, který k dávce posílá původce: jaké spisy předává, v jaké formě
+   a kdo je zpracovává. Slouží jen ke KONTROLE — do zapisované dávky se odtud
+   nic nepřebírá. Zápis hybridní formy čeká na odpověď ICZ (dotaz z 27. 12.).
+
+   Umí oba tvary, které zatím přišly:
+     MPO — výpis z Ginisu: „Typ entity“ (Hybridní spis), PID, Sp.Zn., Vlastník
+     MD  — tabulka za referenta: Forma spisu A/H/E, Identifikátor spisu (PID),
+           Spisová značka, Zpracovatel; víc listů, hlavička není na prvním
+           řádku a pod tabulkou je legenda
+   Přehled nese jména zaměstnanců, proto se nikam neukládá — zůstává jen
+   v paměti stránky do jejího zavření. */
+
+const P = { soubory: new Map() };       // jméno souboru → { radky, potize }
+const KLIC_POZDEJI = "rozluka.pozdeji.v1";
+const pozdeji = new Set((() => {
+  try { return JSON.parse(localStorage.getItem(KLIC_POZDEJI) || "[]"); }
+  catch (e) { return []; }
+})());
+
+/** Sešit xlsx → [{ list, radky: [[text…]] }]. Xlsx je zip s XML uvnitř
+    a rozbalit deflate umí prohlížeč sám, takže není potřeba knihovna. */
+async function ctiXlsx(file) {
+  const buf = await file.arrayBuffer(), dv = new DataView(buf);
+  let k = buf.byteLength - 22;
+  while (k >= 0 && dv.getUint32(k, true) !== 0x06054b50) k--;
+  if (k < 0) throw new Error("není to platný soubor xlsx");
+  const polozky = new Map();
+  let o = dv.getUint32(k + 16, true);
+  for (let i = dv.getUint16(k + 10, true); i > 0; i--) {
+    const dJ = dv.getUint16(o + 28, true);
+    polozky.set(new TextDecoder().decode(new Uint8Array(buf, o + 46, dJ)), {
+      metoda: dv.getUint16(o + 10, true), delka: dv.getUint32(o + 20, true),
+      zac: dv.getUint32(o + 42, true) });
+    o += 46 + dJ + dv.getUint16(o + 30, true) + dv.getUint16(o + 32, true);
+  }
+  const xml = async jmeno => {
+    const p = polozky.get(jmeno);
+    if (!p) return null;
+    const z = p.zac + 30 + dv.getUint16(p.zac + 26, true) + dv.getUint16(p.zac + 28, true);
+    const data = new Blob([new Uint8Array(buf, z, p.delka)]);
+    const t = p.metoda === 0 ? await data.text()
+      : await new Response(data.stream()
+        .pipeThrough(new DecompressionStream("deflate-raw"))).text();
+    return new DOMParser().parseFromString(t, "application/xml");
+  };
+  const g = (e, j) => [...e.getElementsByTagNameNS("*", j)];
+  // <rPh> je výslovnostní přepis, do textu buňky nepatří
+  const text = e => g(e, "t").filter(t => t.parentNode.localName !== "rPh")
+    .map(t => t.textContent).join("");
+  const ss = await xml("xl/sharedStrings.xml");
+  const texty = ss ? g(ss, "si").map(text) : [];
+  const vazby = new Map(g(await xml("xl/_rels/workbook.xml.rels"), "Relationship")
+    .map(r => [r.getAttribute("Id"), r.getAttribute("Target")]));
+  const out = [];
+  for (const s of g(await xml("xl/workbook.xml"), "sheet")) {
+    const rid = [...s.attributes].find(a => a.localName === "id" && a.name.includes(":"));
+    const cil = rid ? vazby.get(rid.value) || "" : "";
+    const d = await xml(cil.startsWith("/") ? cil.slice(1) : "xl/" + cil);
+    if (!d) continue;
+    // Prázdné řádky v XML chybí; řadí se podle čísla, ať hlášení sedí s Excelem.
+    const radky = [];
+    for (const r of g(d, "row")) {
+      const b = [];
+      for (const c of g(r, "c")) {
+        const a = (c.getAttribute("r") || "").replace(/\d+/g, "");
+        const i = a ? [...a].reduce((n, z) => n * 26 + z.charCodeAt(0) - 64, 0) - 1 : b.length;
+        const v = g(c, "v")[0], typ = c.getAttribute("t");
+        b[i] = typ === "s" ? texty[+(v ? v.textContent : -1)] || ""
+          : typ === "inlineStr" ? text(c) : v ? v.textContent : "";
+      }
+      radky[(+r.getAttribute("r") || radky.length + 1) - 1] = Array.from(b, x => x || "");
+    }
+    out.push({ list: s.getAttribute("name"), radky: Array.from(radky, x => x || []) });
+  }
+  return out;
+}
+
+/** CSV z Excelu: UTF-8 i windows-1250, buňka smí obsahovat konec řádku. */
+async function ctiCsvPrehled(file) {
+  const buf = await file.arrayBuffer();
+  let t;
+  try { t = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+  catch (e) { t = new TextDecoder("windows-1250").decode(buf); }
+  t = t.replace(/^\ufeff/, "");
+  const kolik = z => t.split(z).length;
+  const odd = kolik("\t") > kolik(";") ? "\t" : kolik(";") >= kolik(",") ? ";" : ",";
+  const radky = []; let r = [], b = "", v = false;
+  for (let i = 0; i < t.length; i++) {
+    const z = t[i];
+    if (z === '"') { if (v && t[i + 1] === '"') { b += '"'; i++; } else v = !v; }
+    else if (z === odd && !v) { r.push(b); b = ""; }
+    else if (z === "\n" && !v) { r.push(b); radky.push(r); r = []; b = ""; }
+    else if (z !== "\r") b += z;
+  }
+  if (b || r.length) { r.push(b); radky.push(r); }
+  return [{ list: "", radky }];
+}
+
+const bezHacku = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLowerCase().replace(/\s+/g, " ").trim();
+
+/** A / H / E z libovolného zápisu; prázdné, když hodnotu nepoznáme.
+    „Analogový originál s digitální konverzí“ je papír i digitální podoba. */
+function formaZTextu(s) {
+  const t = bezHacku(s);
+  if (/^[ahe]$/.test(t)) return t.toUpperCase();
+  if (/hybrid/.test(t)) return "H";
+  if (/analog|listin/.test(t)) return /konverz|digit/.test(t) ? "H" : "A";
+  return /digit|elektron/.test(t) ? "E" : "";
+}
+
+const SLOUPCE_PREHLEDU = {
+  pid: /\bpid\b/, znacka: /^(sp\. ?zn|spisova znacka)/,
+  forma: /^(typ entity|forma)/, vec: /^vec\b/,
+  zpracovatel: /^(vlastnik|zpracovatel)\b/,
+};
+
+function radkyPrehledu(listy, soubor) {
+  const radky = [], potize = [];
+  let hlavicek = 0;
+  for (const { list, radky: vsechny } of listy) {
+    const kde = i => `${soubor}${list ? `, list ${list}` : ""}, řádek ${i + 1}`;
+    let sl = null;
+    vsechny.forEach((r, i) => {
+      if (!sl) {
+        const h = r.map(bezHacku), m = {};
+        for (const [k, re] of Object.entries(SLOUPCE_PREHLEDU))
+          m[k] = h.findIndex(x => re.test(x));
+        if (m.forma >= 0 && (m.pid >= 0 || m.znacka >= 0)) { sl = m; hlavicek++; }
+        return;
+      }
+      const h = k => sl[k] < 0 ? "" : String(r[sl[k]] || "").replace(/\s+/g, " ").trim();
+      const pid = h("pid").toUpperCase(), znacka = h("znacka");
+      const forma = formaZTextu(h("forma"));
+      if (!pid && !znacka) {
+        // Legenda pod tabulkou se přeskočí mlčky, řádek s formou je chyba.
+        if (forma) potize.push(`${kde(i)}: forma je vyplněná, ale chybí PID i spisová značka`);
+        return;
+      }
+      if (!forma) potize.push(`${kde(i)}: ${znacka || pid} — forma `
+        + (h("forma") ? `„${h("forma")}“ není srozumitelná` : "není vyplněná"));
+      radky.push({ pid, znacka, forma, formaText: h("forma"), vec: h("vec"),
+        zpracovatel: h("zpracovatel") });
+    });
+  }
+  if (!hlavicek) potize.push(`${soubor}: nenašel jsem hlavičku se sloupci `
+    + "Forma spisu (nebo Typ entity) a PID (nebo Spisová značka)");
+  return { radky, potize };
+}
+
+const klicZnacky = s => bezHacku(s).replace(/[^a-z0-9]+/g, "/");
+
+/** Dokumenty, ke kterým v dávce není ani jeden soubor. Stejné pravidlo jako
+    při zápisu: počítají se odkazy u dokumentu i u zásilek, a jen takové,
+    jejichž komponenta v dávce opravdu je. */
+function souboryDokumentu(d) {
+  let odkazu = 0, dodano = 0;
+  for (const o of [dite(d.prvek, "OdkazyNaSoubory"),
+    ...vse(d.prvek, "ZasilkaInfo").map(z => dite(z, "OdkazyNaSoubory"))])
+    for (const l of (o ? o.children : [])) {
+      const id = txt(l, "Identifikator", "HodnotaID");
+      if (!id) continue;
+      odkazu++; if (S.komponenty.has(id)) dodano++;
+    }
+  return { odkazu, dodano };
+}
+
+function porovnejPrehled() {
+  const v = { bezSouboru: [], chybiVPrehledu: [], chybiVDavce: [], odlozene: [],
+    vraceneZOdlozenych: [], formy: [], potize: [], jenZnackou: 0, radku: 0,
+    dokumentu: 0, spisu: 0, nahrano: P.soubory.size > 0 };
+
+  const podlePid = new Map(), podleZnacky = new Map();
+  for (const s of S.spisy.values()) {
+    podlePid.set(s.id.toUpperCase(), s);
+    if (s.znacka) podleZnacky.set(klicZnacky(s.znacka), s);
+  }
+  const dokPid = new Map([...S.dokumenty.values()].map(d => [d.id.toUpperCase(), d]));
+  const formaNastroje = new Map(), spisDokumentu = new Map();
+  for (const s of S.spisy.values()) {
+    const deti = detiSpisu(s);
+    for (const d of deti) spisDokumentu.set(d.id, s);
+    const bez = deti.filter(d => !souboryDokumentu(d).dodano).length;
+    formaNastroje.set(s.id, { forma: !deti.length || bez ? "A" : "E", bez });
+  }
+
+  const nalezene = new Map(), videno = new Map();
+  for (const { radky, potize } of P.soubory.values()) {
+    v.potize.push(...potize);
+    for (const r of radky) {
+      v.radku++;
+      const klic = r.pid || klicZnacky(r.znacka);
+      const drive = videno.get(klic);
+      if (drive) {
+        if (drive.forma !== r.forma) v.potize.push(`${r.znacka || r.pid} je v přehledu `
+          + `víckrát a pokaždé s jinou formou (${drive.forma || "—"} a ${r.forma || "—"})`);
+        continue;
+      }
+      videno.set(klic, r);
+      const d = dokPid.get(r.pid);
+      if (d && !podlePid.has(r.pid)) {
+        v.dokumentu++;
+        const f = souboryDokumentu(d).dodano ? "E" : "A";
+        if (r.forma && r.forma !== f)
+          v.formy.push({ co: "dokument", kde: d.cj || d.id, r, nastroj: f, bez: 0 });
+        continue;
+      }
+      // Řádek za dokument, který v dávce není: nesmí se podle značky přilepit
+      // na spis a přepsat mu formu.
+      const jeDokument = /dokument|pisemnost|original/.test(bezHacku(r.formaText));
+      let s = podlePid.get(r.pid);
+      if (!s && !jeDokument && r.znacka && (s = podleZnacky.get(klicZnacky(r.znacka)))) {
+        v.jenZnackou++;
+        if (r.pid) v.potize.push(`${r.znacka}: PID v přehledu je ${r.pid}, v dávce ${s.id}`);
+      }
+      if (!s) {
+        (pozdeji.has(klic) ? v.odlozene : v.chybiVDavce)
+          .push({ klic, r, co: jeDokument ? "dokument" : "spis" });
+        continue;
+      }
+      if (r.pid && r.znacka && s.znacka && klicZnacky(r.znacka) !== klicZnacky(s.znacka))
+        v.potize.push(`${s.id}: značka v přehledu je ${r.znacka}, v dávce ${s.znacka}`);
+      if (nalezene.has(s.id)) continue;
+      nalezene.set(s.id, r); v.spisu++;
+      if (pozdeji.has(klic)) v.vraceneZOdlozenych.push(s.znacka || s.id);
+      const n = formaNastroje.get(s.id);
+      if (r.forma && r.forma !== n.forma)
+        v.formy.push({ co: "spis", kde: s.znacka || s.id, r, nastroj: n.forma, bez: n.bez });
+    }
+  }
+  if (v.nahrano) for (const s of S.spisy.values())
+    if (!nalezene.has(s.id)) v.chybiVPrehledu.push(s);
+
+  for (const d of S.dokumenty.values()) {
+    const p = souboryDokumentu(d);
+    if (p.dodano) continue;
+    const s = spisDokumentu.get(d.id), r = s && nalezene.get(s.id);
+    v.bezSouboru.push({
+      znacka: s ? s.znacka || s.id : "", cj: d.cj || d.id, nazev: txt(d.prvek, "Nazev"),
+      druh: dite(d.prvek, "Doruceni") ? "doručený" : "vlastní",
+      zpracovatel: (r && r.zpracovatel) || d.vlastnik || "",
+      formaSpisu: r ? r.forma : "",
+      proc: p.odkazu ? "odkazuje na soubor, který v dávce není" : "bez vloženého souboru",
+    });
+  }
+  return v;
+}
+
+const FORMY = { A: "analogový", H: "hybridní", E: "digitální", "": "neuvedeno" };
+
+function dopadFormy(x) {
+  if (x.nastroj === "E") return "papír by se z evidence ztratil";
+  if (x.r.forma === "E") return x.co === "spis"
+    ? `zapsal by se jako papírový kvůli dokumentům bez souboru (${x.bez}×)`
+    : "zapsal by se jako papírový, protože nemá soubor";
+  return "papír zůstane v evidenci, ale forma nesouhlasí";
+}
+
+function vypisPrehled() {
+  const box = el("prehled");
+  if (!S.spisy.size) {
+    box.hidden = true;
+    if (P.soubory.size) stav("sPrehled",
+      "přehled je načtený — vyberte ještě složku s dávkou", "");
+    return;
+  }
+  const v = porovnejPrehled();
+  box.hidden = false;
+  const LIMIT = 50;
+  const tab = (hlava, radky) => `<div class="obal-t prTab"><table class="t"><tr>`
+    + hlava.map(h => `<th>${h}</th>`).join("") + "</tr>"
+    + radky.slice(0, LIMIT).map(r => `<tr>${r.map(b => `<td>${b}</td>`).join("")}</tr>`).join("")
+    + (radky.length > LIMIT ? `<tr><td colspan="${hlava.length}">…a dalších `
+      + `${radky.length - LIMIT}, všechny jsou v uloženém souboru</td></tr>` : "")
+    + "</table></div>";
+  const m = s => `<span class="mono">${esc(s || "—")}</span>`;
+  const cast = (nadpis, n, popis, telo) =>
+    `<h3 style="margin-left:0">${nadpis} (${n})</h3>`
+    + `<p style="margin-left:0">${popis}</p>` + telo;
+  let h = "";
+  if (v.potize.length) h += cast("Potíže v přehledu", v.potize.length,
+    "Tyhle řádky prověřte s původcem.",
+    `<ul class="n">${v.potize.slice(0, LIMIT).map(x => `<li>${esc(x)}</li>`).join("")}`
+    + (v.potize.length > LIMIT ? `<li>…a dalších ${v.potize.length - LIMIT}</li>` : "") + "</ul>");
+  if (v.chybiVPrehledu.length) h += cast("V dávce, ale ne v přehledu", v.chybiVPrehledu.length,
+    "U těchto spisů formu neznáme.",
+    tab(["Spisová značka", "PID", "Název"], v.chybiVPrehledu.map(s =>
+      [m(s.znacka), m(s.id), esc(txt(s.prvek, "Nazev").slice(0, 90))])));
+  const radekPozdeji = x => [
+    `<input type="checkbox" class="pozdeji" data-k="${esc(x.klic)}"`
+      + `${pozdeji.has(x.klic) ? " checked" : ""} aria-label="půjde později">`,
+    m(x.r.znacka), m(x.r.pid), esc(x.co), esc(x.r.zpracovatel), esc(x.r.vec.slice(0, 90))];
+  if (v.chybiVDavce.length) h += cast("V přehledu, ale ne v dávce", v.chybiVDavce.length,
+    "Buď v exportu chybí, nebo mají přijít samostatnou dávkou. Ty druhé zaškrtněte "
+    + "a přestanou se hlásit jako rozdíl.",
+    tab(["Později", "Spisová značka", "PID", "Co", "Zpracovatel", "Věc"],
+      v.chybiVDavce.map(radekPozdeji)));
+  if (v.odlozene.length) h += cast("Půjdou samostatnou dávkou", v.odlozene.length,
+    "Označili jste je vy. Odškrtnutím se vrátí mezi chybějící.",
+    tab(["Později", "Spisová značka", "PID", "Co", "Zpracovatel", "Věc"],
+      v.odlozene.map(radekPozdeji)));
+  if (v.vraceneZOdlozenych.length) h += `<p class="nav" style="margin-left:0">`
+    + "Tyto spisy jste dřív označili jako odložené, v téhle dávce ale jsou: "
+    + `${m(v.vraceneZOdlozenych.join(", "))}</p>`;
+  if (v.formy.length) h += cast("Forma nesouhlasí", v.formy.length,
+    "<strong>Zápis dávky se podle přehledu zatím neřídí</strong> — čeká se na pokyn "
+    + "ICZ, jak hybridní formu zapsat. Tabulka ukazuje, co by se dnes zapsalo jinak.",
+    tab(["Co", "Značka / č. j.", "Podle přehledu", "Zapsalo by se", "Dopad"],
+      v.formy.map(x => [x.co, m(x.kde), FORMY[x.r.forma], FORMY[x.nastroj],
+        esc(dopadFormy(x))])));
+  if (v.bezSouboru.length) h += cast("Dokumenty bez souboru", v.bezSouboru.length,
+    "Zeptejte se zpracovatele, jestli k nim existuje papír.",
+    tab(["Spis", "Dokument", "Název", "Druh", "Zpracovatel", "Proč"],
+      v.bezSouboru.map(x => [m(x.znacka), m(x.cj), esc(x.nazev.slice(0, 90)), x.druh,
+        esc(x.zpracovatel), esc(x.proc)])));
+  const nalezu = v.potize.length + v.chybiVPrehledu.length + v.chybiVDavce.length
+    + v.formy.length + v.bezSouboru.length + v.odlozene.length;
+  if (nalezu) h += '<button class="tl" id="tlPrehledCsv" style="margin-top:12px">'
+    + "Uložit výsledek porovnání…</button>";
+  box.innerHTML = h;
+
+  if (!v.nahrano) stav("sPrehled", "přehled spisů není načtený"
+    + (v.bezSouboru.length ? ` · dokumentů bez souboru: ${v.bezSouboru.length}` : ""), "");
+  else {
+    const sedi = !v.potize.length && !v.chybiVPrehledu.length && !v.chybiVDavce.length;
+    stav("sPrehled", `přehled: ${v.radku} řádků · spárováno ${v.spisu} z ${S.spisy.size} spisů`
+      + (v.dokumentu ? ` a ${v.dokumentu} dokumentů` : "")
+      + (v.jenZnackou ? ` (${v.jenZnackou} jen podle značky)` : "")
+      + (v.odlozene.length ? ` · odloženo ${v.odlozene.length}` : "")
+      + (sedi ? " · seznam odpovídá dávce" : " · seznam dávce neodpovídá"),
+      sedi ? "ok" : "chyba");
+  }
+  box.querySelectorAll(".pozdeji").forEach(c => c.onchange = () => {
+    if (c.checked) pozdeji.add(c.dataset.k); else pozdeji.delete(c.dataset.k);
+    // Ukládá se jen PID nebo značka, žádné jméno.
+    try { localStorage.setItem(KLIC_POZDEJI, JSON.stringify([...pozdeji])); }
+    catch (e) { /* nevadí, platí do zavření stránky */ }
+    vypisPrehled();
+  });
+  if (nalezu) el("tlPrehledCsv").onclick = () => {
+    const r = [["Nález", "Spis", "Dokument / PID", "Název", "Zpracovatel", "Podrobnosti"],
+      ...v.potize.map(x => ["Potíž v přehledu", "", "", "", "", x]),
+      ...v.chybiVPrehledu.map(s => ["V dávce, ne v přehledu", s.znacka, s.id,
+        txt(s.prvek, "Nazev"), "", ""]),
+      ...v.chybiVDavce.map(x => ["V přehledu, ne v dávce", x.r.znacka, x.r.pid,
+        x.r.vec, x.r.zpracovatel, x.co]),
+      ...v.odlozene.map(x => ["Půjde samostatnou dávkou", x.r.znacka, x.r.pid,
+        x.r.vec, x.r.zpracovatel, x.co]),
+      ...v.formy.map(x => ["Forma nesouhlasí", x.co === "spis" ? x.kde : x.r.znacka,
+        x.co === "dokument" ? x.kde : x.r.pid, x.r.vec, x.r.zpracovatel,
+        `přehled: ${FORMY[x.r.forma]}, zapsalo by se: ${FORMY[x.nastroj]} — ${dopadFormy(x)}`]),
+      ...v.bezSouboru.map(x => ["Dokument bez souboru", x.znacka, x.cj, x.nazev,
+        x.zpracovatel, `${x.druh}, ${x.proc}`])];
+    stahni("porovnani_s_prehledem.csv", "\ufeff" + r.map(b =>
+      b.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n"), "text/csv");
+  };
+}
+
+el("tlPrehled").onclick = () => el("vPrehled").click();
+el("vPrehled").onchange = async e => {
+  for (const f of [...e.target.files]) {
+    stav("sPrehled", `čtu ${f.name}…`);
+    try {
+      P.soubory.set(f.name, radkyPrehledu(
+        /\.xlsx$/i.test(f.name) ? await ctiXlsx(f) : await ctiCsvPrehled(f), f.name));
+    } catch (x) {
+      P.soubory.set(f.name, { radky: [],
+        potize: [`${f.name}: soubor nejde přečíst (${x.message})`] });
+    }
+  }
+  e.target.value = "";                 // ať jde tentýž soubor načíst znovu
+  el("tlPrehledPryc").hidden = false;
+  vypisPrehled();
+  if (!S.spisy.size) {
+    const potize = [...P.soubory.values()].flatMap(x => x.potize);
+    if (potize.length) stav("sPrehled", potize[0], "chyba");
+  }
+};
+el("tlPrehledPryc").onclick = () => {
+  P.soubory.clear(); el("tlPrehledPryc").hidden = true;
+  stav("sPrehled", "přehled odebrán"); vypisPrehled();
+};
 
 function kresliRozhodnuti() {
   S.vychozi = el("vychoziZnak").value || S.vychozi;

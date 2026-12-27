@@ -34,6 +34,10 @@ neodpovídá, a výsledek rovnou zkontroluje.
    Nahradit je lze novým exportem, až se změní.
 2. **Zdrojová dávka** — vybere se složka s exportem. Čte se jen struktura,
    obsah příloh se přeskakuje, takže i gigabajtová dávka je hotová rychle.
+   Ve verzi pro Ginis jde přidat i přehled spisů od původce (xlsx, CSV).
+   Porovná se s dávkou podle PID, případně spisové značky, a vypíše chybějící
+   a přebývající spisy, rozdíly ve formě a dokumenty bez souboru. Do zapisované
+   dávky se z něj nic nepřebírá.
 3. **Rozhodnutí** — věcná skupina a vlastník se podle pravidel ICZ volí po
    spisech. Přiřazení vlastníků je převodník, dá se uložit a u další dávky
    načíst.
