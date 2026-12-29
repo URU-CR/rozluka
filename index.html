@@ -111,6 +111,7 @@ se neodesílají.</p>
   </div>
   <div class="stav" id="s2"></div>
   <div id="kontrolaZdroje" style="margin-left:30px;margin-top:10px" hidden></div>
+  <div id="upozorneni" style="margin-left:30px;margin-top:10px" hidden></div>
 <style>
 .obal-t.prTab{margin-left:0;overflow-x:auto}
 #prehled ul.n{margin:4px 0;padding-left:18px;font-size:13px}
@@ -575,6 +576,7 @@ el("vDavka").onchange = async e => {
   S.soubory = new Map(xml.map(f => [f.name, f]));
   const zacatek = performance.now(); doDeniku("novaDavka");
   S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+  S.mimoPotvrzeno = false; el("upozorneni").hidden = true;
   // Závěr kontroly patří k předchozí dávce, u nové by mátl.
   S.proslo = null; el("k5").classList.remove("hotovo"); el("nalezy").innerHTML = "";
   stav("s5", "čeká na zápis dávky v kroku 4");
@@ -665,6 +667,7 @@ el("vDavka").onchange = async e => {
   predvyplnVlastniky();
   kresliRozhodnuti();
   vypisKontroluZdroje();
+  vypisUpozorneni();
   doDeniku("nacteno", performance.now() - zacatek);
   vypisPrehled();
 };
@@ -852,6 +855,90 @@ function vypisKontroluZdroje() {
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     a.download = "nalezy_pro_puvodce.csv";
     a.click();
+  };
+}
+
+/* ==================================================== upozornění na dávku
+
+   Tři věci, které nástroj neopravuje a dřív je ani nehlásil: dokumenty mimo
+   spisy (zapisuje se jeden soubor na spis, takže by z výstupu tiše vypadly),
+   číslo jednací společné víc dokumentům a dokument bez čísla jednacího.
+   Jen se hlásí — do zapisovaných XML se tím nic nemění. */
+
+function upozorneniDavky() {
+  const spisDok = new Map();
+  for (const s of S.spisy.values()) for (const d of detiSpisu(s)) spisDok.set(d.id, s);
+  const mimo = [], bezCj = [], podleCj = new Map();
+  for (const d of S.dokumenty.values()) {
+    const s = spisDok.get(d.id);
+    if (!s) { mimo.push(d); continue; }
+    if (!d.cj) { bezCj.push({ d, s }); continue; }
+    if (!podleCj.has(d.cj)) podleCj.set(d.cj, []);
+    podleCj.get(d.cj).push({ d, s });
+  }
+  const opakovana = [...podleCj.values()].filter(x => x.length > 1);
+  return { mimo, bezCj, opakovana, opakovanych: opakovana.flat().length };
+}
+
+/** Důvody, proč dávku zatím nepředat. Vynechání dokumentů mimo spisy přestane
+    vadit, když ho člověk v kroku 2 potvrdí. */
+function duvodyUpozorneni() {
+  const u = upozorneniDavky(), r = [];
+  if (u.mimo.length && !S.mimoPotvrzeno)
+    r.push(`dokumenty mimo spisy se nezapsaly (${u.mimo.length}×) — potvrďte v kroku 2, že o tom víte`);
+  if (u.opakovana.length)
+    r.push(`stejné číslo jednací má víc dokumentů (čísel: ${u.opakovana.length}, `
+      + `dokumentů: ${u.opakovanych}) — čeká se na odpověď ICZ, zda to vadí`);
+  if (u.bezCj.length)
+    r.push(`dokumenty bez čísla jednacího (${u.bezCj.length}×) — čeká se na odpověď ICZ, co doplnit`);
+  return r;
+}
+
+function vypisUpozorneni() {
+  const box = el("upozorneni"), u = upozorneniDavky();
+  if (!u.mimo.length && !u.bezCj.length && !u.opakovana.length) {
+    box.hidden = true; box.innerHTML = ""; return;
+  }
+  const LIMIT = 50, m = x => `<span class="mono">${esc(x || "—")}</span>`;
+  const nazev = d => txt(d.prvek, "Nazev"), kratce = d => esc(nazev(d).slice(0, 90));
+  const tab = (hlava, radky) => '<div class="obal-t prTab"><table class="t"><tr>'
+    + hlava.map(h => `<th>${h}</th>`).join("") + "</tr>"
+    + radky.slice(0, LIMIT).map(r => `<tr>${r.map(b => `<td>${b}</td>`).join("")}</tr>`).join("")
+    + (radky.length > LIMIT ? `<tr><td colspan="${hlava.length}">…a dalších `
+      + `${radky.length - LIMIT}, všechny jsou v uloženém souboru</td></tr>` : "")
+    + "</table></div>";
+  const cast = (nadpis, popis, telo) => `<h3 style="margin-left:0">${nadpis}</h3>`
+    + `<p style="margin-left:0">${popis}</p>` + telo;
+  let h = "";
+  if (u.mimo.length) h += cast(`Dokumenty mimo spisy (${u.mimo.length})`,
+    "<strong>Do výstupu se nezapíší.</strong> Nástroj vyrábí jeden soubor na spis "
+    + "a tyhle dokumenty do žádného spisu v dávce nepatří.",
+    '<label style="display:block;font-size:13px;margin:6px 0 8px">'
+    + `<input type="checkbox" id="mimoPotvrzeno"${S.mimoPotvrzeno ? " checked" : ""}> `
+    + "Vím o tom, vyřeší se zvlášť</label>"
+    + tab(["Číslo jednací", "PID", "Název"], u.mimo.map(d => [m(d.cj), m(d.id), kratce(d)])));
+  if (u.opakovana.length) h += cast(
+    `Opakovaná čísla jednací (čísel: ${u.opakovana.length}, dokumentů: ${u.opakovanych})`,
+    "Zapíší se tak, jak přišla. Jestli to při importu vadí, musí říct ICZ.",
+    tab(["Číslo jednací", "Spis", "PID", "Název"], u.opakovana.flat().map(({ d, s }) =>
+      [m(d.cj), m(s.znacka || s.id), m(d.id), kratce(d)])));
+  if (u.bezCj.length) h += cast(`Dokumenty bez čísla jednacího (${u.bezCj.length})`,
+    "Číslo zůstane ve výstupu prázdné. Co s nimi, musí říct ICZ.",
+    tab(["Spis", "PID", "Název"], u.bezCj.map(({ d, s }) =>
+      [m(s.znacka || s.id), m(d.id), kratce(d)])));
+  h += '<button class="tl" id="tlUpozorneni" style="margin-top:12px">Uložit upozornění…</button>';
+  box.innerHTML = h; box.hidden = false;
+  if (u.mimo.length) el("mimoPotvrzeno").onchange = e => {
+    S.mimoPotvrzeno = e.target.checked; vypisZaverKontroly();
+  };
+  el("tlUpozorneni").onclick = () => {
+    const radek = (co, d, s) => [co, s ? s.znacka || s.id : "", d.cj, d.id, nazev(d)];
+    const r = [["Upozornění", "Spis", "Číslo jednací", "PID", "Název"],
+      ...u.mimo.map(d => radek("Mimo spisy, nezapíše se", d)),
+      ...u.opakovana.flat().map(x => radek("Opakované číslo jednací", x.d, x.s)),
+      ...u.bezCj.map(x => radek("Bez čísla jednacího", x.d, x.s))];
+    stahni("upozorneni_na_davku.csv", "\ufeff" + r.map(b =>
+      b.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n"), "text/csv");
   };
 }
 
@@ -1738,6 +1825,9 @@ el("tlZapis").onclick = async () => {
     await zapisSpis(s, zapis, poradiDeniku);
     await zapis.zavri();
   }
+  const vynechane = upozorneniDavky().mimo;
+  for (const d of vynechane) zapisProt("", d.cj || d.id, "celý dokument",
+    "nezapsáno — dokument není v žádném spisu", d.id, "");
   const hlav = ["Spis", "Objekt", "Pole", "Akce", "Původní hodnota",
     "Nová hodnota", "Smyšlená"];
   const csv = "﻿" + [hlav, ...protokol].map(r =>
@@ -1748,7 +1838,8 @@ el("tlZapis").onclick = async () => {
   el("barva4").style.width = "100%";
   const smys = protokol.filter(r => r[6] === "ANO").length;
   stav("s4", `hotovo — ${spisy.length} spisů, ${protokol.length} změn v protokolu, `
-    + `z toho ${smys} smyšlených hodnot`, "ok");
+    + `z toho ${smys} smyšlených hodnot`
+    + (vynechane.length ? ` · nezapsáno ${vynechane.length} dokumentů mimo spisy` : ""), "ok");
   el("k4").classList.add("hotovo");
   if (!dir) vypisSoubory();
   el("k5").hidden = false;
@@ -2510,14 +2601,16 @@ function vypisZaverKontroly() {
       duvody.push(`v dávce chybí položky z přehledu (${v.chybiVDavce.length}×)`);
     if (v.potize.length) duvody.push(`přehled má nevyjasněné řádky (${v.potize.length}×)`);
   }
+  const zPrehledu = duvody.length > 0 && v.nahrano;
+  duvody.push(...duvodyUpozorneni());
   stav("s5", S.proslo + (duvody.length ? " — dávku zatím nepředávejte ICZ"
     : " — dávku lze předat ICZ"), duvody.length ? "chyba" : "ok");
   el("k5").classList.toggle("hotovo", !duvody.length);
   el("nalezy").innerHTML = duvody.length
     ? '<ul style="margin:0;padding-left:18px;font-size:13px">'
       + duvody.map(x => `<li>${esc(x)}</li>`).join("") + "</ul>"
-      + (v.nahrano ? '<p style="font-size:13px;color:var(--sl)">Podrobnosti jsou '
-        + "v kroku 2 pod přehledem spisů.</p>" : "")
+      + '<p style="font-size:13px;color:var(--sl)">Podrobnosti jsou v kroku 2'
+      + (zPrehledu ? ", rozdíly proti přehledu pod přehledem spisů" : "") + ".</p>"
     : "";
 }
 
@@ -2595,6 +2688,7 @@ async function zkontrolujVystup(dir) {
     vypisZaverKontroly();
   } else {
     stav("s5", `${nalezy.length} nálezů`, "chyba");
+    nalezy.unshift(...duvodyUpozorneni());
     el("nalezy").innerHTML = '<ul style="margin:0;padding-left:18px;font-size:13px">'
       + [...new Set(nalezy)].slice(0, 60).map(x => `<li>${esc(x)}</li>`).join("") + "</ul>";
   }
