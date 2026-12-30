@@ -44,7 +44,8 @@ neodpovídá, a výsledek rovnou zkontroluje.
    Verze pro Ginis tu také upozorní na dokumenty mimo spisy (do výstupu se
    nezapíší), na opakovaná čísla jednací a na dokumenty bez čísla jednacího.
    Krok 5 kvůli nim předání nedoporučí; vynechání dokumentů mimo spisy jde
-   potvrdit zaškrtnutím.
+   potvrdit zaškrtnutím. Celý výsledek kroku jde zkopírovat jako text; jména
+   zpracovatelů, názvy dokumentů a příloh se do něj nedávají.
 3. **Rozhodnutí** — věcná skupina a vlastník se podle pravidel ICZ volí po
    spisech. Přiřazení vlastníků je převodník, dá se uložit a u další dávky
    načíst.

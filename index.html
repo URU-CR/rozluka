@@ -110,6 +110,12 @@ se neodesílají.</p>
     <input type="file" id="vDavka" multiple webkitdirectory>
   </div>
   <div class="stav" id="s2"></div>
+  <div id="kopirujK2" hidden>
+    <div class="rada" style="margin-top:10px">
+      <button class="tl" id="tlKopirujK2">Zkopírovat výsledek kroku 2</button>
+    </div>
+    <div class="stav" id="sKopirujK2">celý výsledek včetně přehledu, bez jmen zpracovatelů a názvů dokumentů</div>
+  </div>
   <div id="kontrolaZdroje" style="margin-left:30px;margin-top:10px" hidden></div>
   <div id="upozorneni" style="margin-left:30px;margin-top:10px" hidden></div>
 <style>
@@ -576,7 +582,7 @@ el("vDavka").onchange = async e => {
   S.soubory = new Map(xml.map(f => [f.name, f]));
   const zacatek = performance.now(); doDeniku("novaDavka");
   S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
-  S.mimoPotvrzeno = false; el("upozorneni").hidden = true;
+  S.mimoPotvrzeno = false; el("upozorneni").hidden = true; el("kopirujK2").hidden = true;
   // Závěr kontroly patří k předchozí dávce, u nové by mátl.
   S.proslo = null; el("k5").classList.remove("hotovo"); el("nalezy").innerHTML = "";
   stav("s5", "čeká na zápis dávky v kroku 4");
@@ -668,6 +674,8 @@ el("vDavka").onchange = async e => {
   kresliRozhodnuti();
   vypisKontroluZdroje();
   vypisUpozorneni();
+  el("kopirujK2").hidden = false;
+  stav("sKopirujK2", "celý výsledek včetně přehledu, bez jmen zpracovatelů a názvů dokumentů");
   doDeniku("nacteno", performance.now() - zacatek);
   vypisPrehled();
 };
@@ -941,6 +949,71 @@ function vypisUpozorneni() {
       b.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n"), "text/csv");
   };
 }
+
+/* ================================================ výsledek kroku 2 jako text
+
+   Celý krok 2 na jedno zkopírování, bez zkrácených tabulek. Názvy dokumentů,
+   jména zpracovatelů a názvy příloh se vynechávají — k posouzení dávky nejsou
+   potřeba a text opouští prohlížeč. */
+
+function textKroku2() {
+  const r = [], v = porovnejPrehled(), u = upozorneniDavky();
+  const cast = (nadpis, radky) => { r.push("", `## ${nadpis}`, ...(radky.length ? radky : ["nic"])); };
+  // Stejný nález u mnoha objektů na jeden řádek.
+  const slouci = polozky => {
+    const m = new Map();
+    for (const [co, kde] of polozky) { if (!m.has(co)) m.set(co, new Set()); m.get(co).add(kde); }
+    return [...m].map(([co, kde]) => `- ${co} (${kde.size}×): ${[...kde].join(", ")}`);
+  };
+  r.push("# Krok 2 — výsledek načtení dávky", el("s2").textContent, el("sPrehled").textContent);
+  if (!el("zdrojSpatne").hidden) r.push(`POZOR: ${el("zdrojSpatne").textContent}`);
+  cast("Co opravíme při transformaci", (S.nalezyMy || []).map(x => `- ${x.kde} ${x.co}`));
+  cast(`Co může opravit jen původce (${(S.nalezyPuvodce || []).length})`,
+    slouci((S.nalezyPuvodce || []).map(x =>
+      /^komponenta /.test(x.co) ? ["odkazovaná komponenta v dávce není",
+        `${x.kde} [${x.co.split(" ")[1]}]`] : [x.co, x.kde])));
+  const znaky = {};
+  for (const s of S.spisy.values()) {
+    const z = txt(s.prvek, "VecnaSkupina", "SpisovyZnak") || "bez znaku";
+    znaky[z] = (znaky[z] || 0) + 1;
+  }
+  cast("Spisové znaky spisů", Object.entries(znaky).map(([z, n]) => `- ${z}: ${n}`));
+  cast(`Dokumenty mimo spisy (${u.mimo.length})`, u.mimo.map(d => `- ${d.cj || "bez č. j."} | ${d.id}`));
+  cast(`Opakovaná čísla jednací (čísel: ${u.opakovana.length}, dokumentů: ${u.opakovanych})`,
+    u.opakovana.map(x => `- ${x[0].d.cj}: ` + x.map(({ d, s }) => `${d.id} (spis ${s.znacka || s.id})`).join(", ")));
+  cast(`Dokumenty bez čísla jednacího (${u.bezCj.length})`,
+    u.bezCj.map(({ d, s }) => `- ${d.id} (spis ${s.znacka || s.id})`));
+  cast(`Dokumenty bez souboru (${v.bezSouboru.length})`, v.bezSouboru.map(x =>
+    `- ${x.cj} (spis ${x.znacka || "žádný"}) | ${x.druh} | ${x.proc}`));
+  if (v.nahrano) {
+    const spisy = v.chybiVDavce.filter(x => x.co === "spis");
+    cast(`Potíže v přehledu (${v.potize.length})`, v.potize.map(x => `- ${x}`));
+    cast(`V dávce, ale ne v přehledu (${v.chybiVPrehledu.length})`,
+      v.chybiVPrehledu.map(s => `- ${s.znacka || s.id} | ${s.id}`));
+    cast(`V přehledu, ale ne v dávce (spisů: ${spisy.length}, dokumentů: ${v.chybiVDavce.length - spisy.length})`,
+      spisy.length ? [`- spisy: ${spisy.map(x => x.r.znacka || x.r.pid).join(", ")}`] : []);
+    cast(`Půjdou samostatnou dávkou (${v.odlozene.length})`,
+      v.odlozene.map(x => `- ${x.co} ${x.r.znacka || x.r.pid}`));
+    cast(`Forma nesouhlasí (${v.formy.length})`, slouci(v.formy.map(x =>
+      [`${x.co}: podle přehledu ${FORMY[x.r.forma]}, zapsalo by se ${FORMY[x.nastroj]}`, x.kde])));
+  }
+  return r.join("\n") + "\n";
+}
+
+async function zkopirujText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* náhradní cesta */ }
+  const p = document.createElement("textarea");
+  p.value = t; p.style.cssText = "position:fixed;opacity:0";
+  document.body.append(p); p.select();
+  try { return document.execCommand("copy"); } catch (e) { return false; } finally { p.remove(); }
+}
+
+el("tlKopirujK2").onclick = async () => {
+  const t = textKroku2(), ok = await zkopirujText(t);
+  if (!ok) stahni("krok_2_vysledek.txt", t, "text/plain");
+  stav("sKopirujK2", ok ? "zkopírováno — vložte do chatu"
+    : "schránka nejde použít, výsledek se uložil jako soubor", "ok");
+};
 
 /* ==================================================== přehled spisů původce
 
