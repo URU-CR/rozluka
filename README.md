@@ -54,6 +54,10 @@ neodpovídá, a výsledek rovnou zkontroluje.
    U Ginisu tu jdou ručně doplnit adresy, které původce poslal bez čísla
    popisného. Ukládají se v prohlížeči a v souboru s rozhodnutími i se jménem
    subjektu, soubor proto nepatří do repozitáře.
+   U Ginisu se tu také volí, které spisy a dokumenty se nepřevádějí, a jak se
+   zapíší dokumenty s papírovým originálem (podle přehledu od původce). Bez
+   volby se papír nerozlišuje. Soubor s rozhodnutími, který má
+   `"doplnek": true`, se k dosavadním jen přidá.
 4. **Zápis** — jeden XML na spis plus protokol o všech změnách.
 5. **Kontrola** — hotová dávka se ověří proti podmínkám ICZ. Verze pro Ginis
    předání doporučí, jen když dávka souhlasí i s přehledem spisů od původce.

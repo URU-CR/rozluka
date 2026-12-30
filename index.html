@@ -189,6 +189,23 @@ h3+p{margin:0 0 6px 30px;color:var(--sl);font-size:12.5px}
   <div class="varovani" id="bezJmen" style="margin-left:30px" hidden></div>
   <div class="obal-t"><table class="t" id="tabVlastnici"></table></div>
   <datalist id="fmSeznam"></datalist>
+  <h3>Papírové originály</h3>
+  <p>Které dokumenty mají papír, se pozná z přehledu v kroku 2. Tady se volí, jak
+  se zapíšou. Dokud ICZ postup nepotvrdí, nechte „nerozhodnuto“ — zápis je pak
+  stejný jako dosud a papír se v něm nerozlišuje.</p>
+  <div class="obal-t"><table class="t" id="tabForma"></table></div>
+  <h3>Nepřevádět</h3>
+  <p>Spisy a dokumenty, které do ÚRÚ nepatří nebo byly založené omylem. Do výstupu
+  se nezapíší, důvod bude v protokolu. Zdrojová dávka zůstane beze změny.</p>
+  <div class="obal-t"><table class="t" id="tabVynechat"></table></div>
+  <div class="rada" style="margin-top:8px">
+    <select id="vynCo" class="fmVstup" style="width:auto;min-width:0" aria-label="co vynechat">
+      <option value="dokument">dokument</option><option value="spis">spis</option></select>
+    <input id="vynKdo" class="fmVstup" style="width:200px;min-width:0" placeholder="PID nebo číslo" aria-label="PID nebo číslo">
+    <input id="vynProc" class="fmVstup" style="width:280px;min-width:0" placeholder="důvod" aria-label="důvod">
+    <button class="tl" id="tlVynechat">Nepřevádět</button>
+  </div>
+  <div class="stav" id="sVynechat"></div>
   <div id="adresyBlok" hidden>
     <h3 id="adresyNadpis">Adresy bez čísla popisného</h3>
     <p>Původce je uvádí neúplné. Dohledejte je v rejstříku a doplňte, co
@@ -297,6 +314,8 @@ const S = {                       // stav aplikace
   spisy: new Map(), dokumenty: new Map(), komponenty: new Map(),
   rozhodnutiZnak: new Map(),      // znacka spisu → kód
   rozhodnutiVlastnik: new Map(),  // zdrojový vlastník → kód FM
+  vynechane: new Map(),           // PID spisu nebo dokumentu → důvod, proč se nepřevádí
+  forma: { ak: "", ke: "", spis: "" },  // jak zapsat papír, prázdné = nerozhodnuto
   doplneneAdresy: new Map(),      // subjekt a jeho adresa → ručně doplněná pole
   vychozi: "4.2",
   vystup: null,
@@ -702,7 +721,7 @@ async function zpracujSlozku(xml, klice, pridat) {
     + `z ${pu.kod}, ale ${pu.cizi} spisů má značku jiného úřadu. Prověřte je.`;
   // Rozhodnutí předchozího úřadu se nesmí přenést na dalšího.
   if (S.puvodce && S.puvodce !== pu.kod) {
-    S.rozhodnutiZnak.clear(); S.rozhodnutiVlastnik.clear(); S.doplneneAdresy.clear();
+    S.rozhodnutiZnak.clear(); S.rozhodnutiVlastnik.clear(); S.doplneneAdresy.clear(); S.vynechane.clear(); S.forma = { ak: "", ke: "", spis: "" };
   }
   S.puvodce = pu.kod; ZDROJ_ID = pu.zdroj;
   stav("s2", `Původce: ${pu.kod}, označení ${ZDROJ_ID} · `
@@ -745,6 +764,24 @@ function cisloCJ(cj) {
     jehož značka žádnému spisu v dávce neodpovídá: dokument přeřazený do
     jiného spisu si původní číslo nechává a zapsal by se do obou. */
 function detiSpisu(s) {
+  return S.vynechane.has(s.id) ? [] : vsechnyDeti(s).filter(d => !S.vynechane.has(d.id));
+}
+/** Spisy, které se opravdu zapíšou. */
+const prevadeneSpisy = () => [...S.spisy.values()].filter(s => !S.vynechane.has(s.id));
+/** Dokumenty vynechané samy o sobě i se svým spisem: PID → { d, s, duvod }. */
+function vynechaneDokumenty() {
+  const m = new Map();
+  if (!S.vynechane.size) return m;
+  for (const s of S.spisy.values()) for (const d of vsechnyDeti(s)) {
+    const duvod = S.vynechane.get(s.id) ?? S.vynechane.get(d.id);
+    if (duvod !== undefined) m.set(d.id, { d, s, duvod });
+  }
+  for (const d of S.dokumenty.values())
+    if (S.vynechane.has(d.id) && !m.has(d.id)) m.set(d.id, { d, s: null, duvod: S.vynechane.get(d.id) });
+  return m;
+}
+/** Všechny dokumenty spisu ze zdroje, i ty, které se nepřevádějí. */
+function vsechnyDeti(s) {
   const pref = (s.cj || s.znacka) ? `${s.cj || s.znacka}/` : null;
   const deti = [...S.dokumenty.values()].filter(d => d.znacka === s.znacka
       || (pref && !S.znackySpisu.has(d.znacka) && (d.cj || "").startsWith(pref)));
@@ -778,7 +815,7 @@ const STAVY_VYRIZENY = new Set(["vyrizen", "uzavren", "predanDoSpisovny",
 const jeVyrizeny = stav => STAVY_VYRIZENY.has((stav || "").trim());
 
 function kontrolaZdroje() {
-  const puvodce = [], my = [];
+  const puvodce = [], my = [], mimoPrevod = vynechaneDokumenty();
   const pridej = (kam, kde, co) => kam.push({ kde, co });
 
   // Zástupné adresy se opakují u každé zásilky; vypíšou se jedním souhrnným
@@ -788,6 +825,7 @@ function kontrolaZdroje() {
 
   // --- co musí opravit původce ---
   for (const d of S.dokumenty.values()) {
+    if (mimoPrevod.has(d.id)) continue;
     const kde = d.cj || d.id;
     const p = d.prvek;
     const stav = txt(p, "StavDokumentu");
@@ -835,7 +873,7 @@ function kontrolaZdroje() {
         pridej(puvodce, kde, `adresa v obci ${txt(a, "Obec")} nemá číslo popisné`);
     }
   }
-  for (const s of S.spisy.values()) {
+  for (const s of prevadeneSpisy()) {
     if (!detiSpisu(s).length)
       pridej(puvodce, s.znacka || s.id, "spis neobsahuje žádný dokument");
   }
@@ -844,6 +882,7 @@ function kontrolaZdroje() {
   const pocty = { main: 0, meta: 0, dorucenka: 0, bezZpusobu: 0, listy: 0,
     bezSluzby: 0, bezZony: 0, neznamyZnak: 0 };
   for (const d of S.dokumenty.values()) {
+    if (mimoPrevod.has(d.id)) continue;
     const p = d.prvek;
     const ods = dite(p, "OdkazyNaSoubory");
     let main = 0;
@@ -864,7 +903,7 @@ function kontrolaZdroje() {
       else if (!najdiSluzbu(z, zp)) pocty.bezSluzby++;
     }
   }
-  for (const s of S.spisy.values()) {
+  for (const s of prevadeneSpisy()) {
     const zn = txt(s.prvek, "VecnaSkupina", "SpisovyZnak");
     if (zn && !S.rozhodnutiZnak.has(s.znacka)) pocty.neznamyZnak++;
   }
@@ -928,8 +967,9 @@ function vypisKontroluZdroje() {
 function upozorneniDavky() {
   const spisDok = new Map();
   for (const s of S.spisy.values()) for (const d of detiSpisu(s)) spisDok.set(d.id, s);
-  const mimo = [], bezCj = [], podleCj = new Map();
+  const mimo = [], bezCj = [], podleCj = new Map(), vyn = vynechaneDokumenty();
   for (const d of S.dokumenty.values()) {
+    if (vyn.has(d.id)) continue;
     const s = spisDok.get(d.id);
     if (!s) { mimo.push(d); continue; }
     if (!d.cj) { bezCj.push({ d, s }); continue; }
@@ -1045,7 +1085,7 @@ function textKroku2() {
   if (v.nahrano) {
     const spisy = v.chybiVDavce.filter(x => x.co === "spis");
     cast(`Potíže v přehledu (${v.potize.length})`, v.potize.map(x => `- ${x}`));
-    cast(`Dokument v jiném spisu než v přehledu (${v.jinySpis.length}; ve správném spisu ověřeno: ${v.overenoSpisu})`,
+    cast(`Dokument v jiném spisu než v přehledu (${v.jinySpis.length}; ve správném spisu ověřeno: ${v.overenoSpisu}, nepřevádí se: ${v.vynechano})`,
       v.jinySpis.map(x => `- ${x.d.cj || "bez č. j."} | ${x.d.id} | přehled: ${x.ma || "mimo spisy"} | zapsalo by se: ${x.je || "nikam"}`));
     cast(`V dávce, ale ne v přehledu (${v.chybiVPrehledu.length})`,
       v.chybiVPrehledu.map(s => `- ${s.znacka || s.id} | ${s.id}`));
@@ -1247,7 +1287,7 @@ function souboryDokumentu(d) {
 
 function porovnejPrehled() {
   const v = { bezSouboru: [], chybiVPrehledu: [], chybiVDavce: [], odlozene: [],
-    vraceneZOdlozenych: [], jinySpis: [], overenoSpisu: 0, formy: [], potize: [], jenZnackou: 0, radku: 0,
+    vraceneZOdlozenych: [], jinySpis: [], overenoSpisu: 0, vynechano: 0, formy: [], potize: [], jenZnackou: 0, radku: 0,
     dokumentu: 0, spisu: 0, nahrano: P.soubory.size > 0 };
 
   const podlePid = new Map(), podleZnacky = new Map();
@@ -1256,12 +1296,13 @@ function porovnejPrehled() {
     if (s.znacka) podleZnacky.set(klicZnacky(s.znacka), s);
   }
   const dokPid = new Map([...S.dokumenty.values()].map(d => [klicPid(d.id), d]));
-  const formaNastroje = new Map(), spisDokumentu = new Map();
+  const formaNastroje = new Map(), spisDokumentu = new Map(), vyn = vynechaneDokumenty();
   for (const s of S.spisy.values()) {
     const deti = detiSpisu(s);
     for (const d of deti) spisDokumentu.set(d.id, s);
     const bez = deti.filter(d => !souboryDokumentu(d).dodano).length;
-    formaNastroje.set(s.id, { forma: !deti.length || bez ? "A" : "E", bez });
+    formaNastroje.set(s.id, { bez, deti,
+      forma: formaZForem(deti.map(d => formaDokumentu(d, !!souboryDokumentu(d).dodano))) });
   }
 
   const nalezene = new Map(), videno = new Map();
@@ -1280,14 +1321,16 @@ function porovnejPrehled() {
       const pid = klicPid(r.pid), d = pid && dokPid.get(pid);
       if (d && !podlePid.has(pid)) {
         v.dokumentu++;
+        if (vyn.has(d.id)) { v.vynechano++; continue; }
         // Zapíše se dokument do toho spisu, kam patří podle původce?
         const kam = spisDokumentu.get(d.id);
         if (r.znacka) {
           if (kam && klicZnacky(kam.znacka) === klicZnacky(r.znacka)) v.overenoSpisu++;
           else v.jinySpis.push({ d, ma: r.znacka, je: kam ? kam.znacka || kam.id : "" });
         } else if (kam) v.jinySpis.push({ d, ma: "", je: kam.znacka || kam.id });
-        const f = souboryDokumentu(d).dodano ? "E" : "A";
-        if (r.forma && r.forma !== f)
+        const f = formaDokumentu(d, !!souboryDokumentu(d).dodano);
+        const chtena = { ak: S.forma.ak, ke: S.forma.ke }[druhPapiru(r.formaText)] || r.forma;
+        if (r.forma && chtena !== f)
           v.formy.push({ co: "dokument", kde: d.cj || d.id, r, nastroj: f, bez: 0 });
         continue;
       }
@@ -1309,8 +1352,9 @@ function porovnejPrehled() {
       if (nalezene.has(s.id)) continue;
       nalezene.set(s.id, r); v.spisu++;
       if (pozdeji.has(klic)) v.vraceneZOdlozenych.push(s.znacka || s.id);
+      if (S.vynechane.has(s.id)) continue;
       const n = formaNastroje.get(s.id);
-      if (r.forma && r.forma !== n.forma)
+      if (r.forma && !formaSpisuSedi(r.forma, n))
         v.formy.push({ co: "spis", kde: s.znacka || s.id, r, nastroj: n.forma, bez: n.bez });
     }
   }
@@ -1319,7 +1363,7 @@ function porovnejPrehled() {
 
   for (const d of S.dokumenty.values()) {
     const p = souboryDokumentu(d);
-    if (p.dodano) continue;
+    if (p.dodano || vyn.has(d.id)) continue;
     const s = spisDokumentu.get(d.id), r = s && nalezene.get(s.id);
     v.bezSouboru.push({
       znacka: s ? s.znacka || s.id : "", cj: d.cj || d.id, nazev: txt(d.prvek, "Nazev"),
@@ -1330,6 +1374,44 @@ function porovnejPrehled() {
     });
   }
   return v;
+}
+
+/* Papír podle přehledu původce. Ginis rozlišuje, co bylo originálem:
+     ak — papírový originál převedený do digitální podoby,
+     ke — digitální originál, ke kterému existuje papírová kopie.
+   V obou případech píše „hybridní“, pro evidenci papíru je to ale opak. */
+function druhPapiru(text) {
+  const x = bezHacku(text);
+  if (/analogovy original s digitalni/.test(x)) return "ak";
+  if (/digitalni original s analogovou/.test(x)) return "ke";
+  return "";
+}
+let druhy = { klic: null, m: new Map() };
+function druhDokumentu(d) {
+  const klic = [...P.soubory.values()];
+  if (!druhy.klic || klic.length !== druhy.klic.length || klic.some((x, i) => x !== druhy.klic[i])) {
+    druhy = { klic, m: new Map() };
+    for (const { radky } of klic) for (const r of radky)
+      if (r.pid && druhPapiru(r.formaText)) druhy.m.set(klicPid(r.pid), druhPapiru(r.formaText));
+  }
+  return druhy.m.get(klicPid(d.id)) || "";
+}
+/** Forma, ve které se dokument zapíše. Bez rozhodnutí v kroku 3 se papír
+    nerozlišuje a dokument se souborem je digitální. */
+const formaDokumentu = (d, maSoubor) => maSoubor
+  ? S.forma[druhDokumentu(d)] || "E" : "A";
+function formaZForem(formy) {
+  if (!formy.length) return "A";
+  if (formy.every(f => f === "E")) return "E";
+  return formy.every(f => f === "A") ? "A" : S.forma.spis || "A";
+}
+/** Po rozhodnutí o formě není „hybridní“ spis, ve kterém je papír jen kopií
+    digitálního originálu, rozdíl — má se zapsat jako digitální. */
+function formaSpisuSedi(podlePrehledu, n) {
+  if (podlePrehledu !== "H" || !S.forma.ak || !S.forma.ke || !S.forma.spis)
+    return podlePrehledu === n.forma;
+  const papir = n.deti.some(d => formaDokumentu(d, !!souboryDokumentu(d).dodano) !== "E");
+  return papir ? n.forma !== "E" : n.forma === "E";
 }
 
 const FORMY = { A: "analogový", H: "hybridní", E: "digitální", "": "neuvedeno" };
@@ -1396,8 +1478,10 @@ function vypisPrehled() {
     + "Tyto spisy jste dřív označili jako odložené, v téhle dávce ale jsou: "
     + `${m(v.vraceneZOdlozenych.join(", "))}</p>`;
   if (v.formy.length) h += cast("Forma nesouhlasí", v.formy.length,
-    "<strong>Zápis dávky se podle přehledu zatím neřídí</strong> — čeká se na pokyn "
-    + "ICZ, jak hybridní formu zapsat. Tabulka ukazuje, co by se dnes zapsalo jinak.",
+    (S.forma.ak && S.forma.ke && S.forma.spis
+      ? "Zápis se řídí volbami v kroku 3. Tyhle položky s nimi nesouhlasí."
+      : "<strong>Zápis dávky se podle přehledu zatím neřídí</strong> — čeká se na pokyn "
+        + "ICZ, jak hybridní formu zapsat. Tabulka ukazuje, co by se dnes zapsalo jinak."),
     tab(["Co", "Značka / č. j.", "Podle přehledu", "Zapsalo by se", "Dopad"],
       v.formy.map(x => [x.co, m(x.kde), FORMY[x.r.forma], FORMY[x.nastroj],
         esc(dopadFormy(x))])));
@@ -1463,7 +1547,7 @@ el("vPrehled").onchange = async e => {
   }
   e.target.value = "";                 // ať jde tentýž soubor načíst znovu
   el("tlPrehledPryc").hidden = false;
-  vypisPrehled();
+  vypisPrehled(); if (S.dokumenty.size) kresliFormu();
   if (!S.spisy.size) {
     const potize = [...P.soubory.values()].flatMap(x => x.potize);
     if (potize.length) stav("sPrehled", potize[0], "chyba");
@@ -1483,7 +1567,7 @@ function kresliRozhodnuti() {
   el("tabSpisy").innerHTML =
     "<tr><th>Spisová značka</th><th>Dokumentů</th><th>Zdrojový znak</th>"
     + "<th>Podle převodníku</th><th>Věcná skupina v ÚRÚ</th></tr>"
-    + [...S.spisy.values()].map(s => {
+    + prevadeneSpisy().map(s => {
       const zdroj = txt(s.prvek, "VecnaSkupina", "SpisovyZnak");
       const vyber = S.rozhodnutiZnak.get(s.znacka) || "";
       const cile = PREVODNIK.m[zdroj] || [], duv = PREVODNIK.d[zdroj] || [];
@@ -1521,7 +1605,7 @@ function kresliRozhodnuti() {
     S.rozhodnutiZnak.set(b.dataset.vych, S.vychozi);
     kresliRozhodnuti();
   });
-  const ceka = [...S.spisy.values()].filter(x => !S.rozhodnutiZnak.has(x.znacka));
+  const ceka = prevadeneSpisy().filter(x => !S.rozhodnutiZnak.has(x.znacka));
   const tlv = el("tlVychoziVse");
   tlv.hidden = !ceka.length;
   tlv.textContent = `Potvrdit výchozí ${S.vychozi} u zbývajících ${ceka.length}`;
@@ -1598,8 +1682,60 @@ function kresliRozhodnuti() {
     };
   });
   kresliAdresy();
+  kresliFormu();
+  kresliVynechane();
   overRozhodnuti();
 }
+
+function kresliFormu() {
+  const pocty = { ak: 0, ke: 0 };
+  for (const s of S.spisy.values()) for (const d of detiSpisu(s))
+    if (druhDokumentu(d) && souboryDokumentu(d).dodano) pocty[druhDokumentu(d)]++;
+  const radky = [
+    ["ak", "Papírový originál převedený do digitální podoby", pocty.ak,
+      [["A", "analogový, soubor je sken"], ["H", "hybridní"]]],
+    ["ke", "Digitální originál, papír je jen kopie", pocty.ke,
+      [["E", "digitální"], ["H", "hybridní"]]],
+    ["spis", "Spis s digitálními i papírovými dokumenty", "",
+      [["A", "analogový"], ["H", "hybridní"]]]];
+  el("tabForma").innerHTML = "<tr><th>Co</th><th>Dokumentů</th><th>Zapsat jako</th></tr>"
+    + radky.map(([k, co, n, volby]) => `<tr><td>${co}</td><td>${P.soubory.size ? n : k === "spis" ? "" : "chybí přehled"}</td>`
+      + `<td><select class="volbaFormy" data-f="${k}"><option value="">nerozhodnuto</option>`
+      + volby.map(([h, p]) => `<option value="${h}"${S.forma[k] === h ? " selected" : ""}>${p}</option>`).join("")
+      + "</select></td></tr>").join("");
+  el("tabForma").querySelectorAll(".volbaFormy").forEach(i => i.onchange = () => {
+    S.forma[i.dataset.f] = i.value; ulozRozhodnuti(); vypisPrehled();
+  });
+}
+
+function kresliVynechane() {
+  const polozky = [...S.vynechane].map(([id, duvod]) => {
+    const s = S.spisy.get(id), d = S.dokumenty.get(id);
+    return { id, duvod, co: s ? "spis" : d ? "dokument" : "v dávce není",
+      cislo: s ? s.znacka : d ? d.cj : "", n: s ? vsechnyDeti(s).length : "" };
+  });
+  el("tabVynechat").innerHTML = "<tr><th>Co</th><th>Číslo</th><th>PID</th><th>Důvod</th><th></th></tr>"
+    + (polozky.length ? "" : '<tr><td colspan="5">nic, převádí se všechno</td></tr>')
+    + polozky.map(x => `<tr><td>${x.co}${x.n ? ` (${x.n} dok.)` : ""}</td><td class="mono">${esc(x.cislo || "—")}</td>`
+      + `<td class="mono">${esc(x.id)}</td><td>${esc(x.duvod)}</td>`
+      + `<td><button class="tlRadek" data-vrat="${esc(x.id)}">vrátit</button></td></tr>`).join("");
+  el("tabVynechat").querySelectorAll("[data-vrat]").forEach(b => b.onclick = () => {
+    S.vynechane.delete(b.dataset.vrat); kresliRozhodnuti(); prekresliKrok2();
+  });
+}
+el("tlVynechat").onclick = () => {
+  const co = el("vynCo").value, kdo = el("vynKdo").value.trim(), proc = el("vynProc").value.trim();
+  const kde = [...(co === "spis" ? S.spisy : S.dokumenty).values()];
+  const nal = kde.filter(x => klicPid(x.id) === klicPid(kdo.toUpperCase())
+    || (kdo && klicZnacky(co === "spis" ? x.znacka : x.cj) === klicZnacky(kdo)));
+  if (!kdo || !proc) return stav("sVynechat", "vyplňte číslo i důvod", "chyba");
+  if (nal.length !== 1) return stav("sVynechat", nal.length
+    ? `číslo má ${nal.length} položek — zadejte PID` : `${co} s tímto číslem v dávce není`, "chyba");
+  S.vynechane.set(nal[0].id, proc);
+  el("vynKdo").value = el("vynProc").value = "";
+  stav("sVynechat", `${co} ${kdo} se nepřevede`, "ok");
+  kresliRozhodnuti(); prekresliKrok2();
+};
 
 /* Rozhodnutí si pamatuje prohlížeč.
 
@@ -1624,6 +1760,7 @@ function ulozRozhodnuti() {
       znaky: Object.fromEntries(S.rozhodnutiZnak),
       vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
       adresy: Object.fromEntries(S.doplneneAdresy),
+      vynechane: Object.fromEntries(S.vynechane), forma: S.forma,
     }));
   } catch (e) { /* úložiště nemusí být k dispozici, nevadí */ }
 }
@@ -1650,6 +1787,8 @@ function nactiRozhodnuti() {
     S.rozhodnutiZnak = new Map(Object.entries(u.znaky || {}));
     S.rozhodnutiVlastnik = new Map(Object.entries(u.vlastnici || {}));
     S.doplneneAdresy = new Map(Object.entries(u.adresy || {}));
+    S.vynechane = new Map(Object.entries(u.vynechane || {}));
+    S.forma = { ak: "", ke: "", spis: "", ...(u.forma || {}) };
   } catch (e) { /* totéž */ }
 }
 
@@ -1678,18 +1817,28 @@ el("tlUlozRozh").onclick = () => {
     znaky: Object.fromEntries(S.rozhodnutiZnak),
     vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
     adresy: Object.fromEntries(S.doplneneAdresy),
+    vynechane: Object.fromEntries(S.vynechane), forma: S.forma,
   };
   stahni(`rozhodnuti_${S.puvodce}.json`, JSON.stringify(data, null, 2), "application/json");
 };
 el("tlNactiRozh").onclick = () => el("vRozh").click();
+/** Rozhodnutí z kroku 3 mění i to, co krok 2 hlásí. */
+function prekresliKrok2() {
+  if (!S.dokumenty.size) return;
+  vypisKontroluZdroje(); vypisUpozorneni(); vypisPrehled();
+}
 el("vRozh").onchange = async e => {
   try {
     const d = JSON.parse(await e.target.files[0].text());
     S.vychozi = d.vychozi || S.vychozi;
-    S.rozhodnutiZnak = new Map(Object.entries(d.znaky || {}));
-    S.rozhodnutiVlastnik = new Map(Object.entries(d.vlastnici || {}));
-    if (d.adresy) S.doplneneAdresy = new Map(Object.entries(d.adresy));
-    naplnPlan(); kresliRozhodnuti();
+    // Soubor s "doplnek": true rozhodnutí jen přidá, ostatní nechá být.
+    const spoj = (stare, nove) => new Map([...(d.doplnek ? stare : []), ...Object.entries(nove || {})]);
+    S.rozhodnutiZnak = spoj(S.rozhodnutiZnak, d.znaky);
+    S.rozhodnutiVlastnik = spoj(S.rozhodnutiVlastnik, d.vlastnici);
+    if (d.adresy) S.doplneneAdresy = spoj(S.doplneneAdresy, d.adresy);
+    if (d.vynechane) S.vynechane = spoj(S.vynechane, d.vynechane);
+    if (d.forma) S.forma = { ...S.forma, ...d.forma };
+    naplnPlan(); kresliRozhodnuti(); prekresliKrok2();
   } catch { stav("s3", "Soubor s rozhodnutími nejde přečíst.", "chyba"); }
 };
 
@@ -1960,7 +2109,7 @@ el("tlZapis").onclick = async () => {
   el("soubory").hidden = true; el("soubory").innerHTML = "";
   protokol = [];
   el("bar4").hidden = false;
-  const spisy = [...S.spisy.values()];
+  const spisy = prevadeneSpisy();
   let poradiDeniku = {};
 
   for (let i = 0; i < spisy.length; i++) {
@@ -1976,6 +2125,11 @@ el("tlZapis").onclick = async () => {
   const vynechane = upozorneniDavky().mimo;
   for (const d of vynechane) zapisProt("", d.cj || d.id, "celý dokument",
     "nezapsáno — dokument není v žádném spisu", d.id, "");
+  const vynDok = vynechaneDokumenty();
+  for (const s of S.spisy.values()) if (S.vynechane.has(s.id)) zapisProt(s.znacka || s.id, s.znacka || s.id,
+    "celý spis", `nepřeveden podle rozhodnutí — ${S.vynechane.get(s.id)}`, s.id, "");
+  for (const { d, s, duvod } of vynDok.values()) zapisProt(s ? s.znacka || s.id : "", d.cj || d.id,
+    "celý dokument", `nepřeveden podle rozhodnutí — ${duvod}`, d.id, "");
   const hlav = ["Spis", "Objekt", "Pole", "Akce", "Původní hodnota",
     "Nová hodnota", "Smyšlená"];
   const csv = "﻿" + [hlav, ...protokol].map(r =>
@@ -1987,7 +2141,8 @@ el("tlZapis").onclick = async () => {
   const smys = protokol.filter(r => r[6] === "ANO").length;
   stav("s4", `hotovo — ${spisy.length} spisů, ${protokol.length} změn v protokolu, `
     + `z toho ${smys} smyšlených hodnot`
-    + (vynechane.length ? ` · nezapsáno ${vynechane.length} dokumentů mimo spisy` : ""), "ok");
+    + (vynechane.length ? ` · nezapsáno ${vynechane.length} dokumentů mimo spisy` : "")
+    + (vynDok.size || S.vynechane.size ? ` · nepřevedeno podle rozhodnutí: spisů ${S.spisy.size - spisy.length}, dokumentů ${vynDok.size}` : ""), "ok");
   el("k4").classList.add("hotovo");
   if (!dir) vypisSoubory();
   el("k5").hidden = false;
@@ -2078,6 +2233,13 @@ async function zapisSpis(s, zapis, poradiDeniku) {
         d.komponenty.push({ ...S.komponenty.get(id), metatyp: mt });
       }
     }
+    d.forma = formaDokumentu(d, d.komponenty.length > 0);
+    // Sken papíru: originálem zůstává papír, soubor je jen jeho obraz (ICZ 18. 12.).
+    if (d.forma === "A") for (const k of d.komponenty)
+      if (["main", "enclosure"].includes(k.metatyp) && /pdf|^image\//i.test(k.mime)) {
+        zapisProt(s.znacka, d.cj || d.id, "Puvod", "sken papírového originálu", k.puvod, "Digitalizace");
+        k.puvod = "Digitalizace";
+      }
     for (const k of d.komponenty) {
       await zapisKomponentu(zapis, k, udalost, vlastnikSpisu); udalost += 10;
     }
@@ -2174,8 +2336,12 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
   // tam by jinak vznikly dvě hlavní komponenty (analogový originál i jeho
   // digitální podoba). Dokument bez komponenty je čistě analogový a nulováním
   // by z něj zbyl prázdný záznam bez obsahu i bez počtu listů.
-  const maKomponentu = (d.komponenty || []).length > 0;
-  if (!maKomponentu)
+  const maSoubor = (d.komponenty || []).length > 0;
+  const maKomponentu = maSoubor && d.forma === "E";      // jen čistě digitální
+  if (maSoubor && !maKomponentu)
+    zapisProt(znacka, o, "FormaDokumentu", "papírový originál nebo kopie podle přehledu původce, "
+      + "počet listů ponechán", "E", d.forma);
+  if (!maSoubor)
     zapisProt(znacka, o, "PocetListu", "ponecháno — dokument bez digitální "
       + "komponenty, formu dokumentu musí potvrdit ICZ", txt(p, "PocetListu"),
       txt(p, "PocetListu"));
@@ -2202,14 +2368,11 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
   /* Forma dokumentu a SpsClass podle odpovědi ICZ z 18. 12.: A čistě
      analogový, E čistě digitální, H hybridní; SpsClass se liší podle toho,
      jestli je dokument doručený (má blok Doruceni) nebo vlastní.
-     Hybridní formu tu zatím nevyrábíme — dokument s digitální komponentou
-     má podle dřívějšího pokynu ICZ vynulovaný počet listů, takže z našich
-     dat vychází vždy E, nebo A, když komponentu nemá. */
+     Papír se rozlišuje jen podle přehledu původce a voleb v kroku 3. */
   const doruceny = !!dite(p, "Doruceni");
-  const forma = maKomponentu ? "E" : "A";
+  const forma = d.forma;
   const trida = (doruceny ? "RECEIVED_DOCUMENT" : "OWN_DOCUMENT")
     + (forma === "E" ? "_DIGITAL" : "");
-  d.forma = forma;
   await zapis.pis("        <v:DoplnujiciData>\n"
     + `          <icz:espisProfilExtensions xmlns:icz="${NSICZ}">\n`
     + `            <icz:FormaDokumentu>${forma}</icz:FormaDokumentu>\n`
@@ -2244,8 +2407,7 @@ async function zapisDokument(zapis, d, znacka, znak, vlastnik, poradi, rok, udal
 /** Forma spisu podle forem vložených dokumentů (doplněno po odpovědi ICZ
     z 18. 12.): E jen tehdy, jsou-li všechny čistě digitální. */
 function formaSpisu(deti) {
-  if (!deti.length) return "A";
-  return deti.every(d => d.forma === "E") ? "E" : "A";
+  return formaZForem(deti.map(d => d.forma));
 }
 
 /* Pořadí prvků uvnitř subjektu a adresy není libovolné — tSubjekt i
@@ -2316,7 +2478,7 @@ const bezCislaDomu = a => !!txt(a, "Obec") && !txt(a, "PopisneCislo")
   && !txt(a, "OrientacniCislo") && !txt(a, "EvidencniCislo");
 const doplnenoCislo = a => {
   const d = S.doplneneAdresy.get(klicAdresy(a));
-  return !!(d && /^\d{1,4}$/.test(d.PopisneCislo || ""));
+  return !!(d && (d.bezCisla || /^\d{1,4}$/.test(d.PopisneCislo || "")));
 };
 
 const POLE_ADRESY = [["Obec", "obec", 170], ["Ulice", "ulice", 170],
@@ -2355,8 +2517,16 @@ function kresliAdresy() {
         + POLE_ADRESY.map(([p, popis, w]) => `<input class="fmVstup adrVstup" `
           + `style="width:${w}px;min-width:0" data-k="${esc(k)}" data-p="${p}" `
           + `aria-label="${popis}" placeholder="${popis}" value="${esc(d[p] || "")}">`).join("")
-        + "</div></td></tr>";
+        + `</div><label style="display:block;font-size:12.5px;margin-top:6px"><input type="checkbox" `
+        + `class="adrBez" data-k="${esc(k)}"${d.bezCisla ? " checked" : ""}> číslo popisné nemá</label></td></tr>`;
     }).join("");
+  el("tabAdresy").querySelectorAll(".adrBez").forEach(i => i.onchange = () => {
+    const d = { ...(S.doplneneAdresy.get(i.dataset.k) || {}) };
+    if (i.checked) d.bezCisla = true; else delete d.bezCisla;
+    if (Object.keys(d).length) S.doplneneAdresy.set(i.dataset.k, d);
+    else S.doplneneAdresy.delete(i.dataset.k);
+    ulozRozhodnuti(); nadpis(); vypisKontroluZdroje(); vypisZaverKontroly();
+  });
   const vady = { PopisneCislo: /^\d{1,4}$/, OrientacniCislo: /^.{1,6}$/, Psc: /^\d{3} ?\d{2}$/ };
   el("tabAdresy").querySelectorAll(".adrVstup").forEach(i => {
     const over = () => {
@@ -2383,7 +2553,10 @@ function adresaPostovniXml(zdroj, mez, typ, znacka, o, kdo) {
   const dopl = S.doplneneAdresy.get(klicAdresy(zdroj));
   if (dopl) {
     a = zdroj.cloneNode(true);
+    if (dopl.bezCisla && !dopl.PopisneCislo) zapisProt(znacka, o, "AdresaPostovni/PopisneCislo",
+      "ponecháno prázdné — adresa číslo popisné nemá", `${kdo}: ${txt(a, "Obec")}`, "");
     for (const [pole, h] of Object.entries(dopl)) {
+      if (pole === "bezCisla") continue;
       if (txt(a, pole) === h) continue;
       zapisProt(znacka, o, `AdresaPostovni/${pole}`, "doplněno ručně",
         `${kdo}: ${txt(a, pole)}`, h);
