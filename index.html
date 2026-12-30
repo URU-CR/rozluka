@@ -643,7 +643,7 @@ async function zpracujSlozku(xml, klice, pridat) {
   // Závěr kontroly patří k předchozí dávce, u nové by mátl.
   S.proslo = null; el("k5").classList.remove("hotovo"); el("nalezy").innerHTML = "";
   stav("s5", "čeká na zápis dávky v kroku 4");
-  let zAtheny = 0;
+  let zAtheny = 0, vystupu = 0;
 
   for (let i = 0; i < xml.length; i++) {
     if (i % 20 === 0) {
@@ -656,6 +656,9 @@ async function zpracujSlozku(xml, klice, pridat) {
     catch { continue; }
     if (doc.querySelector("parsererror")) continue;
     const k = doc.documentElement;
+    // Hotový výstup tohoto nástroje se nesmí převádět podruhé — každá dávka se
+    // vyrábí z původního exportu. Pozná se podle odesílatele v hlavičce.
+    if (/^(iczmig|MIGRACE)$/.test(k.getAttribute("Zdroj") || "")) vystupu++;
     // Rozpoznání zdroje: Athena vyváží kořen ermsAsyn a do DoplnujiciData
     // celou historii složky; Ginis ani jedno. Stačí to k tomu, aby špatná
     // verze stránky dávku odmítla místo aby ji tiše zpracovala špatně.
@@ -690,6 +693,19 @@ async function zpracujSlozku(xml, klice, pridat) {
         puvod: pu ? (pu.textContent || "").trim() : "Digitalni",
       });
     }
+  }
+  if (vystupu) {
+    const jmeno = S.slozky[S.slozky.length - 1].jmeno;
+    el("zdrojSpatne").hidden = false;
+    el("zdrojSpatne").textContent = `Složka${jmeno ? ` „${jmeno}“` : ""} obsahuje `
+      + `už převedené spisy (${vystupu} z ${xml.length} souborů), tedy výstup tohoto `
+      + "nástroje. Vyberte původní export od úřadu.";
+    stav("s2", "tohle je hotový výstup, ne původní export — viz upozornění nahoře na stránce", "chyba");
+    S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear(); el("tlPridej").hidden = true;
+    el("k3").hidden = true; el("k4").hidden = true;
+    el("k2").classList.remove("hotovo"); el("kontrolaZdroje").hidden = true;
+    vypisPrehled();
+    return;
   }
   if (zAtheny) {
     el("zdrojSpatne").hidden = false;
