@@ -28,6 +28,17 @@ obou verzí.
 | 15 | Zásilka musí sednout na jednu z 26 definovaných služeb eSpisu; dohledává se podle způsobu manipulace, druhu a doplňkových služeb | oprava do obou | hotovo |
 | 15b | Způsoby manipulace, které DESÚ v číselníku nemá (`EPodatelnaMail`, `Kuryr`, `Fax`) | vlastnost zdroje | čeká na ICZ |
 
+## Stav k 30. 12. 2026
+
+Úpravy z Ginisu z 27.–30. 12. jsou přenesené i sem: víc složek najednou,
+přehled od původce, upozornění na dokumenty mimo spisy a na čísla jednací,
+kopírování výsledku kroku 2, doplnění adres, vynechání spisů a dokumentů,
+volba formy papírových originálů, přísnější závěr kroku 5. Dávku, která není
+z Atheny, stránka nově odmítne. Dokumenty se ve spisu řadí podle data vzniku;
+dřív se řadily podle posledního čísla v čísle jednacím, a to je u MMR kód
+útvaru. Papírový originál se pozná jen z textů, které píše Ginis — až přijde
+přehled z MMR, je potřeba ověřit, jak ho označuje.
+
 ## Co se naopak nemění
 
 Cílový tvar je týž: jmenné prostory, struktura `UdalostiRequest`, číselné

@@ -34,16 +34,16 @@ neodpovídá, a výsledek rovnou zkontroluje.
    Nahradit je lze novým exportem, až se změní.
 2. **Zdrojová dávka** — vybere se složka s exportem. Čte se jen struktura,
    obsah příloh se přeskakuje, takže i gigabajtová dávka je hotová rychle.
-   Dávku rozdělenou do víc složek načte verze pro Ginis postupně tlačítkem
-   „Přidat další složku“ a zpracuje ji jako celek.
+   Dávku rozdělenou do víc složek jde načíst postupně tlačítkem
+   „Přidat další složku“, zpracuje se jako celek.
    Verze pro Ginis pozná úřad podle předpony identifikátorů (`MDCR` je MD,
    `MIPO` je MPO) a podle něj píše `ZdrojID` `MIG_MD`, nebo `MIG_MPO`.
    Smíšenou nebo nerozpoznanou dávku odmítne.
-   Ve verzi pro Ginis jde přidat i přehled spisů od původce (xlsx, CSV).
+   Jde přidat i přehled spisů od původce (xlsx, CSV).
    Porovná se s dávkou podle PID, případně spisové značky, a vypíše chybějící
    a přebývající spisy, rozdíly ve formě a dokumenty bez souboru. Do zapisované
    dávky se z něj nic nepřebírá.
-   Verze pro Ginis tu také upozorní na dokumenty mimo spisy (do výstupu se
+   Krok také upozorní na dokumenty mimo spisy (do výstupu se
    nezapíší), na opakovaná čísla jednací a na dokumenty bez čísla jednacího.
    Krok 5 kvůli nim předání nedoporučí; vynechání dokumentů mimo spisy jde
    potvrdit zaškrtnutím. Celý výsledek kroku jde zkopírovat jako text; jména
@@ -51,16 +51,16 @@ neodpovídá, a výsledek rovnou zkontroluje.
 3. **Rozhodnutí** — věcná skupina a vlastník se podle pravidel ICZ volí po
    spisech. Přiřazení vlastníků je převodník, dá se uložit a u další dávky
    načíst.
-   U Ginisu tu jdou ručně doplnit adresy, které původce poslal bez čísla
+   Tady jdou ručně doplnit adresy, které původce poslal bez čísla
    popisného. Ukládají se v prohlížeči a v souboru s rozhodnutími i se jménem
    subjektu, soubor proto nepatří do repozitáře.
-   U Ginisu se tu také volí, které spisy a dokumenty se nepřevádějí, a jak se
+   Tady se také volí, které spisy a dokumenty se nepřevádějí, a jak se
    zapíší dokumenty s papírovým originálem (podle přehledu od původce). Bez
    volby se papír nerozlišuje. Soubor s rozhodnutími, který má
    `"doplnek": true`, se k dosavadním jen přidá.
 4. **Zápis** — jeden XML na spis plus protokol o všech změnách.
-5. **Kontrola** — hotová dávka se ověří proti podmínkám ICZ. Verze pro Ginis
-   předání doporučí, jen když dávka souhlasí i s přehledem spisů od původce.
+5. **Kontrola** — hotová dávka se ověří proti podmínkám ICZ. Předání
+   doporučí, jen když dávka souhlasí i s přehledem spisů od původce.
 
 ## Deník ostrých dávek
 
