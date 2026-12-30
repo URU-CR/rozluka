@@ -677,6 +677,7 @@ async function zpracujSlozku(xml, klice, pridat) {
     vypisPrehled();
     return;
   }
+  S.znackySpisu = new Set([...S.spisy.values()].map(s => s.znacka).filter(Boolean));
   const pu = urciPuvodce();
   if (pu.chyba) {
     el("zdrojSpatne").hidden = false;
@@ -732,13 +733,20 @@ function cisloCJ(cj) {
     dokumentu značku ve vlastním tvaru (MD-5918/2026-910/1) místo značky
     spisu (MD/5918/2026/910), takže shoda nenastane a spis by se vyrobil
     prázdný. Vazba v datech přesto je: číslo jednací dokumentu začíná číslem
-    jednacím spisu a pokračuje lomítkem a pořadím. */
+    jednacím spisu a pokračuje lomítkem a pořadím. Platí to jen u dokumentu,
+    jehož značka žádnému spisu v dávce neodpovídá: dokument přeřazený do
+    jiného spisu si původní číslo nechává a zapsal by se do obou. */
 function detiSpisu(s) {
   const pref = (s.cj || s.znacka) ? `${s.cj || s.znacka}/` : null;
-  return [...S.dokumenty.values()].filter(d => d.znacka === s.znacka
-      || (pref && (d.cj || "").startsWith(pref)))
-    .sort((a, b) => cisloCJ(a.cj) - cisloCJ(b.cj)
-      || txt(a.prvek, "DatumCasVytvoreni").localeCompare(txt(b.prvek, "DatumCasVytvoreni"))
+  const deti = [...S.dokumenty.values()].filter(d => d.znacka === s.znacka
+      || (pref && !S.znackySpisu.has(d.znacka) && (d.cj || "").startsWith(pref)));
+  // Číslem se řadí, jen když ho všechny dokumenty mají odvozené od spisu (MD).
+  // U MPO mají dokumenty i vlastní čísla (MPO 104326/2025) a poslední číslo je
+  // v nich rok, takže by první dokument spisu skončil až za druhým.
+  const cislem = pref && deti.every(d => (d.cj || "").startsWith(pref) || d.znacka !== s.znacka);
+  const kdy = d => txt(d.prvek, "DatumCasVytvoreni");
+  return deti.sort((a, b) => (cislem ? cisloCJ(a.cj) - cisloCJ(b.cj) : 0)
+      || kdy(a).localeCompare(kdy(b)) || cisloCJ(a.cj) - cisloCJ(b.cj)
       || a.cj.localeCompare(b.cj, "cs"));
 }
 
@@ -1027,6 +1035,8 @@ function textKroku2() {
   if (v.nahrano) {
     const spisy = v.chybiVDavce.filter(x => x.co === "spis");
     cast(`Potíže v přehledu (${v.potize.length})`, v.potize.map(x => `- ${x}`));
+    cast(`Dokument v jiném spisu než v přehledu (${v.jinySpis.length}; ve správném spisu ověřeno: ${v.overenoSpisu})`,
+      v.jinySpis.map(x => `- ${x.d.cj || "bez č. j."} | ${x.d.id} | přehled: ${x.ma || "mimo spisy"} | zapsalo by se: ${x.je || "nikam"}`));
     cast(`V dávce, ale ne v přehledu (${v.chybiVPrehledu.length})`,
       v.chybiVPrehledu.map(s => `- ${s.znacka || s.id} | ${s.id}`));
     cast(`V přehledu, ale ne v dávce (spisů: ${spisy.length}, dokumentů: ${v.chybiVDavce.length - spisy.length})`,
@@ -1227,7 +1237,7 @@ function souboryDokumentu(d) {
 
 function porovnejPrehled() {
   const v = { bezSouboru: [], chybiVPrehledu: [], chybiVDavce: [], odlozene: [],
-    vraceneZOdlozenych: [], formy: [], potize: [], jenZnackou: 0, radku: 0,
+    vraceneZOdlozenych: [], jinySpis: [], overenoSpisu: 0, formy: [], potize: [], jenZnackou: 0, radku: 0,
     dokumentu: 0, spisu: 0, nahrano: P.soubory.size > 0 };
 
   const podlePid = new Map(), podleZnacky = new Map();
@@ -1260,6 +1270,12 @@ function porovnejPrehled() {
       const pid = klicPid(r.pid), d = pid && dokPid.get(pid);
       if (d && !podlePid.has(pid)) {
         v.dokumentu++;
+        // Zapíše se dokument do toho spisu, kam patří podle původce?
+        const kam = spisDokumentu.get(d.id);
+        if (r.znacka) {
+          if (kam && klicZnacky(kam.znacka) === klicZnacky(r.znacka)) v.overenoSpisu++;
+          else v.jinySpis.push({ d, ma: r.znacka, je: kam ? kam.znacka || kam.id : "" });
+        } else if (kam) v.jinySpis.push({ d, ma: "", je: kam.znacka || kam.id });
         const f = souboryDokumentu(d).dodano ? "E" : "A";
         if (r.forma && r.forma !== f)
           v.formy.push({ co: "dokument", kde: d.cj || d.id, r, nastroj: f, bez: 0 });
@@ -1345,6 +1361,10 @@ function vypisPrehled() {
     "Tyhle řádky prověřte s původcem.",
     `<ul class="n">${v.potize.slice(0, LIMIT).map(x => `<li>${esc(x)}</li>`).join("")}`
     + (v.potize.length > LIMIT ? `<li>…a dalších ${v.potize.length - LIMIT}</li>` : "") + "</ul>");
+  if (v.jinySpis.length) h += cast("Dokument v jiném spisu než v přehledu", v.jinySpis.length,
+    "Zapsal by se jinam, než kde ho vede původce.",
+    tab(["Dokument", "PID", "Podle přehledu", "Zapsalo by se do"], v.jinySpis.map(x =>
+      [m(x.d.cj), m(x.d.id), m(x.ma || "mimo spisy"), m(x.je || "nikam")])));
   if (v.chybiVPrehledu.length) h += cast("V dávce, ale ne v přehledu", v.chybiVPrehledu.length,
     "U těchto spisů formu neznáme.",
     tab(["Spisová značka", "PID", "Název"], v.chybiVPrehledu.map(s =>
@@ -2712,6 +2732,8 @@ function vypisZaverKontroly() {
       duvody.push(`v přehledu chybí spisy, které v dávce jsou (${v.chybiVPrehledu.length}×)`);
     if (v.chybiVDavce.length)
       duvody.push(`v dávce chybí položky z přehledu (${v.chybiVDavce.length}×)`);
+    if (v.jinySpis.length)
+      duvody.push(`dokumenty jsou v jiném spisu než v přehledu (${v.jinySpis.length}×)`);
     if (v.potize.length) duvody.push(`přehled má nevyjasněné řádky (${v.potize.length}×)`);
   }
   const zPrehledu = duvody.length > 0 && v.nahrano;
