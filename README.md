@@ -51,6 +51,9 @@ neodpovídá, a výsledek rovnou zkontroluje.
 3. **Rozhodnutí** — věcná skupina a vlastník se podle pravidel ICZ volí po
    spisech. Přiřazení vlastníků je převodník, dá se uložit a u další dávky
    načíst.
+   U Ginisu tu jdou ručně doplnit adresy, které původce poslal bez čísla
+   popisného. Ukládají se v prohlížeči a v souboru s rozhodnutími i se jménem
+   subjektu, soubor proto nepatří do repozitáře.
 4. **Zápis** — jeden XML na spis plus protokol o všech změnách.
 5. **Kontrola** — hotová dávka se ověří proti podmínkám ICZ. Verze pro Ginis
    předání doporučí, jen když dávka souhlasí i s přehledem spisů od původce.

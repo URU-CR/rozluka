@@ -189,6 +189,13 @@ h3+p{margin:0 0 6px 30px;color:var(--sl);font-size:12.5px}
   <div class="varovani" id="bezJmen" style="margin-left:30px" hidden></div>
   <div class="obal-t"><table class="t" id="tabVlastnici"></table></div>
   <datalist id="fmSeznam"></datalist>
+  <div id="adresyBlok" hidden>
+    <h3 id="adresyNadpis">Adresy bez čísla popisného</h3>
+    <p>Původce je uvádí neúplné. Dohledejte je v rejstříku a doplňte, co
+    chybí nebo je špatně; prázdné pole nechá původní hodnotu. Doplnění platí
+    pro všechny dokumenty daného subjektu a zapíše se do protokolu.</p>
+    <div class="obal-t"><table class="t" id="tabAdresy"></table></div>
+  </div>
   <div class="rada" style="margin-top:14px">
     <button class="tl" id="tlUlozRozh">Uložit rozhodnutí…</button>
     <button class="tl" id="tlNactiRozh">Načíst rozhodnutí…</button>
@@ -290,6 +297,7 @@ const S = {                       // stav aplikace
   spisy: new Map(), dokumenty: new Map(), komponenty: new Map(),
   rozhodnutiZnak: new Map(),      // znacka spisu → kód
   rozhodnutiVlastnik: new Map(),  // zdrojový vlastník → kód FM
+  doplneneAdresy: new Map(),      // subjekt a jeho adresa → ručně doplněná pole
   vychozi: "4.2",
   vystup: null,
 };
@@ -694,7 +702,7 @@ async function zpracujSlozku(xml, klice, pridat) {
     + `z ${pu.kod}, ale ${pu.cizi} spisů má značku jiného úřadu. Prověřte je.`;
   // Rozhodnutí předchozího úřadu se nesmí přenést na dalšího.
   if (S.puvodce && S.puvodce !== pu.kod) {
-    S.rozhodnutiZnak.clear(); S.rozhodnutiVlastnik.clear();
+    S.rozhodnutiZnak.clear(); S.rozhodnutiVlastnik.clear(); S.doplneneAdresy.clear();
   }
   S.puvodce = pu.kod; ZDROJ_ID = pu.zdroj;
   stav("s2", `Původce: ${pu.kod}, označení ${ZDROJ_ID} · `
@@ -823,7 +831,7 @@ function kontrolaZdroje() {
       // jsem je hledal pod obrácenými názvy a kontrola hlásila jako vadnou
       // každou adresu v dávce.
       if (zastupnaAdresa(a)) { zastupnych++; sZastupnou.add(d.id); }
-      else if (txt(a, "Obec") && !txt(a, "PopisneCislo") && !txt(a, "OrientacniCislo"))
+      else if (bezCislaDomu(a) && !doplnenoCislo(a))
         pridej(puvodce, kde, `adresa v obci ${txt(a, "Obec")} nemá číslo popisné`);
     }
   }
@@ -941,6 +949,8 @@ function duvodyUpozorneni() {
   if (u.opakovana.length)
     r.push(`stejné číslo jednací má víc dokumentů (čísel: ${u.opakovana.length}, `
       + `dokumentů: ${u.opakovanych}) — čeká se na odpověď ICZ, zda to vadí`);
+  const adres = [...neuplneAdresy().values()].filter(x => !doplnenoCislo(x.a)).length;
+  if (adres) r.push(`adresy bez čísla popisného (${adres}×) — doplňte je v kroku 3 a dávku zapište znovu`);
   if (u.bezCj.length)
     r.push(`dokumenty bez čísla jednacího (${u.bezCj.length}×) — čeká se na odpověď ICZ, co doplnit`);
   return r;
@@ -1587,6 +1597,7 @@ function kresliRozhodnuti() {
       overRozhodnuti();
     };
   });
+  kresliAdresy();
   overRozhodnuti();
 }
 
@@ -1612,6 +1623,7 @@ function ulozRozhodnuti() {
     localStorage.setItem(klicRoz(), JSON.stringify({
       znaky: Object.fromEntries(S.rozhodnutiZnak),
       vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
+      adresy: Object.fromEntries(S.doplneneAdresy),
     }));
   } catch (e) { /* úložiště nemusí být k dispozici, nevadí */ }
 }
@@ -1637,6 +1649,7 @@ function nactiRozhodnuti() {
     if (!u) return;
     S.rozhodnutiZnak = new Map(Object.entries(u.znaky || {}));
     S.rozhodnutiVlastnik = new Map(Object.entries(u.vlastnici || {}));
+    S.doplneneAdresy = new Map(Object.entries(u.adresy || {}));
   } catch (e) { /* totéž */ }
 }
 
@@ -1664,6 +1677,7 @@ el("tlUlozRozh").onclick = () => {
     vychozi: S.vychozi,
     znaky: Object.fromEntries(S.rozhodnutiZnak),
     vlastnici: Object.fromEntries(S.rozhodnutiVlastnik),
+    adresy: Object.fromEntries(S.doplneneAdresy),
   };
   stahni(`rozhodnuti_${S.puvodce}.json`, JSON.stringify(data, null, 2), "application/json");
 };
@@ -1674,6 +1688,7 @@ el("vRozh").onchange = async e => {
     S.vychozi = d.vychozi || S.vychozi;
     S.rozhodnutiZnak = new Map(Object.entries(d.znaky || {}));
     S.rozhodnutiVlastnik = new Map(Object.entries(d.vlastnici || {}));
+    if (d.adresy) S.doplneneAdresy = new Map(Object.entries(d.adresy));
     naplnPlan(); kresliRozhodnuti();
   } catch { stav("s3", "Soubor s rozhodnutími nejde přečíst.", "chyba"); }
 };
@@ -2282,7 +2297,104 @@ function cislaDomu(a, znacka, o, kdo) {
   return { cp: "", co };
 }
 
-function adresaPostovniXml(a, mez, typ, znacka, o, kdo) {
+/* Ruční doplnění adres. Klíčem je subjekt i jeho adresa: samotná adresa
+   („Praha“ bez ulice) může patřit víc lidem. Subjekt se bere z nejbližšího
+   předka, u adresy zásilky ze subjektu vedle ní. */
+const jmenoSubjektu = s => txt(s, "ObchodniNazev")
+  || `${txt(s, "Jmeno")} ${txt(s, "Prijmeni")}`.trim();
+function subjektAdresy(a) {
+  for (let p = a.parentElement; p; p = p.parentElement) {
+    if (p.localName === "Subjekt") return jmenoSubjektu(p);
+    const s = dite(p, "Subjekt");
+    if (s) return jmenoSubjektu(s);
+  }
+  return "";
+}
+const klicAdresy = a => [subjektAdresy(a), ...["Obec", "Ulice", "Psc", "PopisneCislo"]
+  .map(x => txt(a, x))].join("|");
+const bezCislaDomu = a => !!txt(a, "Obec") && !txt(a, "PopisneCislo")
+  && !txt(a, "OrientacniCislo") && !txt(a, "EvidencniCislo");
+const doplnenoCislo = a => {
+  const d = S.doplneneAdresy.get(klicAdresy(a));
+  return !!(d && /^\d{1,4}$/.test(d.PopisneCislo || ""));
+};
+
+const POLE_ADRESY = [["Obec", "obec", 170], ["Ulice", "ulice", 170],
+  ["PopisneCislo", "č. p.", 60], ["OrientacniCislo", "č. o.", 60], ["Psc", "PSČ", 70]];
+
+/** Adresy dokumentů, které se opravdu zapíšou, seskupené podle subjektu. */
+function neuplneAdresy() {
+  const m = new Map();
+  for (const s of S.spisy.values()) for (const d of detiSpisu(s))
+    for (const a of d.prvek.getElementsByTagNameNS(NS, "AdresaPostovni")) {
+      if (zastupnaAdresa(a) || !bezCislaDomu(a)) continue;
+      const k = klicAdresy(a);
+      if (!m.has(k)) m.set(k, { a, kdo: subjektAdresy(a), dokumenty: new Set() });
+      m.get(k).dokumenty.add(d.cj || d.id);
+    }
+  return m;
+}
+
+function kresliAdresy() {
+  const m = neuplneAdresy();
+  el("adresyBlok").hidden = !m.size;
+  const nadpis = () => {
+    const zbyva = [...m.values()].filter(x => !doplnenoCislo(x.a)).length;
+    el("adresyNadpis").textContent = `Adresy bez čísla popisného (${m.size}, `
+      + (zbyva ? `zbývá doplnit ${zbyva})` : "všechny doplněné)");
+  };
+  nadpis();
+  el("tabAdresy").innerHTML = "<tr><th>Subjekt</th><th>Dokumenty</th>"
+    + "<th>Adresa od původce</th><th>Doplnit</th></tr>"
+    + [...m].map(([k, x]) => {
+      const d = S.doplneneAdresy.get(k) || {};
+      return `<tr><td>${esc(x.kdo || "neuvedený")}</td>`
+        + `<td class="mono" style="font-size:12px">${esc([...x.dokumenty].join(", "))}</td>`
+        + `<td>${esc(["Ulice", "Obec", "Psc"].map(p => txt(x.a, p)).filter(Boolean).join(", "))}</td>`
+        + `<td><div style="display:flex;flex-wrap:wrap;gap:6px">`
+        + POLE_ADRESY.map(([p, popis, w]) => `<input class="fmVstup adrVstup" `
+          + `style="width:${w}px;min-width:0" data-k="${esc(k)}" data-p="${p}" `
+          + `aria-label="${popis}" placeholder="${popis}" value="${esc(d[p] || "")}">`).join("")
+        + "</div></td></tr>";
+    }).join("");
+  const vady = { PopisneCislo: /^\d{1,4}$/, OrientacniCislo: /^.{1,6}$/, Psc: /^\d{3} ?\d{2}$/ };
+  el("tabAdresy").querySelectorAll(".adrVstup").forEach(i => {
+    const over = () => {
+      const h = i.value.trim(), re = vady[i.dataset.p];
+      const spatne = !!h && !!re && !re.test(h);
+      i.classList.toggle("spatne", spatne);
+      return spatne ? "" : h;
+    };
+    over();
+    i.oninput = () => {
+      const d = { ...(S.doplneneAdresy.get(i.dataset.k) || {}) }, h = over();
+      if (h) d[i.dataset.p] = i.dataset.p === "Psc" ? h.replace(/\s/g, "") : h;
+      else delete d[i.dataset.p];
+      if (Object.keys(d).length) S.doplneneAdresy.set(i.dataset.k, d);
+      else S.doplneneAdresy.delete(i.dataset.k);
+      ulozRozhodnuti(); nadpis();
+    };
+    i.onchange = vypisKontroluZdroje;
+  });
+}
+
+function adresaPostovniXml(zdroj, mez, typ, znacka, o, kdo) {
+  let a = zdroj;
+  const dopl = S.doplneneAdresy.get(klicAdresy(zdroj));
+  if (dopl) {
+    a = zdroj.cloneNode(true);
+    for (const [pole, h] of Object.entries(dopl)) {
+      if (txt(a, pole) === h) continue;
+      zapisProt(znacka, o, `AdresaPostovni/${pole}`, "doplněno ručně",
+        `${kdo}: ${txt(a, pole)}`, h);
+      const e = dite(a, pole);
+      if (e) e.textContent = h;
+      else {
+        const n = a.ownerDocument.createElementNS(NS, pole);
+        n.textContent = h; a.append(n);
+      }
+    }
+  }
   let tA = txt(a, "TypAdresy");
   if (typ === "Pravnicka" && (tA === "TrvaleBydliste" || tA === "Sidlo")) {
     zapisProt(znacka, o, "TypAdresy", "opraveno",
@@ -2355,7 +2467,7 @@ function adresatXml(prvek, jmeno, mez, znacka, o) {
     const ap = dite(ad, "AdresaPostovni"), ds = dite(ad, "AdresaDS"),
       ae = dite(ad, "AdresaElektronicka");
     if (ap) vnitrek = adresaPostovniXml(ap, `${mez}    `, txt(s, "TypSubjektu"),
-      znacka, o, txt(s, "ObchodniNazev"));
+      znacka, o, jmenoSubjektu(s));
     else if (ds) vnitrek = adresaDSXml(ds, `${mez}    `);
     else if (ae) vnitrek = adresaElektronickaXml(ae, `${mez}    `);
   }
@@ -2367,13 +2479,13 @@ function adresatXml(prvek, jmeno, mez, znacka, o) {
     const ap = vsechny.find(x => !zastupnaAdresa(x));
     const ds = dite(adresy, "AdresaDS"), ae = dite(adresy, "AdresaElektronicka");
     if (ap) vnitrek = adresaPostovniXml(ap, `${mez}    `, txt(s, "TypSubjektu"),
-      znacka, o, txt(s, "ObchodniNazev"));
+      znacka, o, jmenoSubjektu(s));
     else if (ds) vnitrek = adresaDSXml(ds, `${mez}    `);
     else if (ae) vnitrek = adresaElektronickaXml(ae, `${mez}    `);
     // Adresa je ve schématu povinná, takže když nic jiného není, zapíše se
     // i ta zástupná — prázdný blok by dávku neprošel.
     else if (vsechny.length) vnitrek = adresaPostovniXml(vsechny[0],
-      `${mez}    `, txt(s, "TypSubjektu"), znacka, o, txt(s, "ObchodniNazev"));
+      `${mez}    `, txt(s, "TypSubjektu"), znacka, o, jmenoSubjektu(s));
     if (vnitrek) zapisProt(znacka, o, `${jmeno}/Adresa`, "doplněno ze subjektu",
       "", "první známá adresa", true);
   }
