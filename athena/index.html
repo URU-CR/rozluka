@@ -1000,7 +1000,7 @@ function kontrolaZdroje() {
 
   // --- co opravíme my při transformaci ---
   const pocty = { main: 0, meta: 0, dorucenka: 0, bezZpusobu: 0, listy: 0,
-    bezSluzby: 0, bezZony: 0, neznamyZnak: 0 };
+    bezSluzby: 0, bezZony: 0, neznamyZnak: 0, bezZnaku: 0 };
   for (const d of S.dokumenty.values()) {
     if (mimoPrevod.has(d.id)) continue;
     const p = d.prvek;
@@ -1025,7 +1025,8 @@ function kontrolaZdroje() {
   }
   for (const s of prevadeneSpisy()) {
     const zn = txt(s.prvek, "VecnaSkupina", "SpisovyZnak");
-    if (zn && !S.rozhodnutiZnak.has(s.znacka)) pocty.neznamyZnak++;
+    if (S.rozhodnutiZnak.has(s.znacka)) continue;
+    if (zn) pocty.neznamyZnak++; else pocty.bezZnaku++;
   }
   const popisy = [
     [zastupnych, `zástupných adres bez doručovací informace (dokumentů: `
@@ -1038,6 +1039,7 @@ function kontrolaZdroje() {
     [pocty.listy, "dokumentů má digitální komponentu i počet listů — vynulujeme"],
     [pocty.bezZony, "datumů bez časové zóny — doplníme posun"],
     [pocty.neznamyZnak, "spisů čeká na zatřídění do plánu ÚRÚ"],
+    [pocty.bezZnaku, "spisů nemá od původce žádný spisový znak — zatřiďte je v kroku 3"],
   ];
   for (const [n, t] of popisy) if (n) pridej(my, String(n), t);
   return { puvodce, my };
@@ -2493,7 +2495,8 @@ const PORADI_ADRESA = ["Obec", "CastObce", "MestskaCast", "Ulice",
 function zastupnaAdresa(a) {
   const h = pole => (txt(a, pole) || "").trim();
   if (h("PopisneCislo") || h("OrientacniCislo") || h("EvidencniCislo")) return false;
-  if (h("Ulice")) return false;
+  // MD píše do ulice zástupné adresy číslo svého útvaru („O 910“).
+  if (h("Ulice") && !/^O\s?\d{3}$/.test(h("Ulice"))) return false;
   const obec = h("Obec"), psc = h("Psc").replace(/\s/g, "");
   return !obec || /^[^\p{L}]*neu(veden|rčen)/iu.test(obec) || /^(99999|00000)$/.test(psc);
 }
