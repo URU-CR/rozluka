@@ -104,10 +104,13 @@ se neodesílají.</p>
 <section class="krok" id="k2">
   <h2><span class="cis">2</span> Zdrojová dávka</h2>
   <p class="n">Vyberte složku s exportem. Načte se jen struktura — obsah
-  příloh se přeskakuje, takže i gigabajtová dávka je hotová za chvíli.</p>
+  příloh se přeskakuje, takže i gigabajtová dávka je hotová za chvíli.
+  Když je dávka ve víc složkách, vyberte první a ostatní k ní přidejte.</p>
   <div class="rada">
     <button class="tl hlavni" id="tlDavka">Vybrat složku s dávkou…</button>
     <input type="file" id="vDavka" multiple webkitdirectory>
+    <button class="tl" id="tlPridej" hidden>Přidat další složku…</button>
+    <input type="file" id="vPridej" multiple webkitdirectory>
   </div>
   <div class="stav" id="s2"></div>
   <div id="kopirujK2" hidden>
@@ -576,12 +579,39 @@ function txt(e, ...c) { let k = e; for (const j of c) { k = dite(k, j); if (!k) 
 function vse(e, j) { return e ? [...e.getElementsByTagNameNS(NS, j)] : []; }
 
 el("tlDavka").onclick = () => el("vDavka").click();
-el("vDavka").onchange = async e => {
-  const xml = [...e.target.files].filter(f => /\.xml$/i.test(f.name));
-  if (!xml.length) { stav("s2", "Ve složce nejsou žádné XML soubory.", "chyba"); return; }
-  S.soubory = new Map(xml.map(f => [f.name, f]));
+el("tlPridej").onclick = () => el("vPridej").click();
+el("vDavka").onchange = e => nactiSlozku(e.target, false);
+el("vPridej").onchange = e => nactiSlozku(e.target, true);
+
+/** Načte složku jako novou dávku, nebo ji přidá k už načtené. Původce může
+    dávku rozdělit do víc složek; dokument pak smí být v jiné než jeho spis. */
+async function nactiSlozku(vstup, pridat) {
+  const xml = [...vstup.files].filter(f => /\.xml$/i.test(f.name));
+  vstup.value = "";                    // ať jde tatáž složka vybrat znovu
+  if (!xml.length) {
+    stav("s2", "Ve vybrané složce nejsou žádné XML soubory."
+      + (pridat ? " Dřív načtené složky zůstávají." : ""), "chyba");
+    return;
+  }
+  if (!pridat) { S.soubory = new Map(); S.slozky = []; S.dvakrat = new Set(); }
+  // Stejné jméno souboru ve dvou složkách nesmí přepsat obsah přílohy.
+  const klice = new Map();
+  for (const f of xml) {
+    let k = f.name;
+    for (let n = 2; S.soubory.has(k); n++) k = `${f.name}#${n}`;
+    S.soubory.set(k, f); klice.set(f, k);
+  }
+  const cesta = (xml[0].webkitRelativePath || "").split("/");
+  S.slozky.push({ jmeno: cesta.length > 1 ? cesta[0] : "", souboru: xml.length });
+  el("tlDavka").disabled = el("tlPridej").disabled = true;
+  try { await zpracujSlozku(xml, klice, pridat); }
+  finally { el("tlDavka").disabled = el("tlPridej").disabled = false; }
+}
+
+async function zpracujSlozku(xml, klice, pridat) {
   const zacatek = performance.now(); doDeniku("novaDavka");
-  S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+  if (!pridat) { S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear(); }
+  const drive = new Set([...S.spisy.keys(), ...S.dokumenty.keys()]);
   S.mimoPotvrzeno = false; el("upozorneni").hidden = true; el("kopirujK2").hidden = true;
   // Závěr kontroly patří k předchozí dávce, u nové by mátl.
   S.proslo = null; el("k5").classList.remove("hotovo"); el("nalezy").innerHTML = "";
@@ -606,13 +636,15 @@ el("vDavka").onchange = async e => {
       || doc.getElementsByTagName("SlozkaHistorie").length) zAtheny++;
     for (const p of vse(k, "ProfilSpisu")) {
       const id = txt(p, "Identifikator", "HodnotaID");
-      if (id) S.spisy.set(id, { id, prvek: p, soubor: f.name,
+      if (drive.has(id)) S.dvakrat.add(id);
+      if (id) S.spisy.set(id, { id, prvek: p, soubor: klice.get(f),
         znacka: txt(p, "SpisovaZnacka"), cj: txt(p, "CisloJednaci") });
     }
     for (const p of vse(k, "ProfilDokumentu")) {
       const id = txt(p, "Identifikator", "HodnotaID");
+      if (drive.has(id)) S.dvakrat.add(id);
       if (id) S.dokumenty.set(id, {
-        id, prvek: p, soubor: f.name, znacka: txt(p, "SpisovaZnacka"),
+        id, prvek: p, soubor: klice.get(f), znacka: txt(p, "SpisovaZnacka"),
         cj: txt(p, "CisloJednaci"), vlastnik: txt(p, "VlastniKdo"),
       });
     }
@@ -625,7 +657,7 @@ el("vDavka").onchange = async e => {
       if (!id) continue;
       const pu = [...u.getElementsByTagName("*")].find(x => x.localName === "Puvod");
       S.komponenty.set(id, {
-        id, soubor: f.name, nazev: s.getAttribute("dmFileDescr") || "",
+        id, soubor: klice.get(f), nazev: s.getAttribute("dmFileDescr") || "",
         mime: s.getAttribute("dmMimeType") || "",
         metatyp: s.getAttribute("dmFileMetaType") || "main",
         puvod: pu ? (pu.textContent || "").trim() : "Digitalni",
@@ -639,7 +671,7 @@ el("vDavka").onchange = async e => {
       + "vlastník a datum vyřízení jsou u Atheny jinde a vyrobila by se dávka "
       + 'bez nich. Otevřete <a href="athena/">verzi pro Athenu</a>.';
     stav("s2", "dávka z Atheny — použijte verzi pro Athenu", "chyba");
-    S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+    S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear(); el("tlPridej").hidden = true;
     el("k3").hidden = true; el("k4").hidden = true;
     el("k2").classList.remove("hotovo");
     vypisPrehled();
@@ -650,7 +682,7 @@ el("vDavka").onchange = async e => {
     el("zdrojSpatne").hidden = false;
     el("zdrojSpatne").textContent = pu.chyba;
     stav("s2", "dávku nelze zpracovat — viz upozornění nahoře na stránce", "chyba");
-    S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear();
+    S.spisy.clear(); S.dokumenty.clear(); S.komponenty.clear(); el("tlPridej").hidden = true;
     el("k3").hidden = true; el("k4").hidden = true;
     el("k2").classList.remove("hotovo"); el("kontrolaZdroje").hidden = true;
     vypisPrehled();
@@ -664,8 +696,12 @@ el("vDavka").onchange = async e => {
     S.rozhodnutiZnak.clear(); S.rozhodnutiVlastnik.clear();
   }
   S.puvodce = pu.kod; ZDROJ_ID = pu.zdroj;
-  stav("s2", `Původce: ${pu.kod}, označení ${ZDROJ_ID} · ${xml.length} souborů · ${S.spisy.size} spisů · `
-    + `${S.dokumenty.size} dokumentů · ${S.komponenty.size} komponent`, "ok");
+  stav("s2", `Původce: ${pu.kod}, označení ${ZDROJ_ID} · `
+    + (S.slozky.length > 1 ? `${S.slozky.length} složky · ` : "") + `${S.soubory.size} souborů · ${S.spisy.size} spisů · `
+    + `${S.dokumenty.size} dokumentů · ${S.komponenty.size} komponent`
+    + (S.dvakrat.size ? ` · ${S.dvakrat.size} spisů nebo dokumentů přišlo dvakrát, platí později načtené` : ""),
+    S.dvakrat.size ? "chyba" : "ok");
+  el("tlPridej").hidden = false;
   el("k2").classList.add("hotovo");
   el("k3").hidden = false; el("k4").hidden = false;
   nactiRozhodnuti();
@@ -678,7 +714,7 @@ el("vDavka").onchange = async e => {
   stav("sKopirujK2", "celý výsledek včetně přehledu, bez jmen zpracovatelů a názvů dokumentů");
   doDeniku("nacteno", performance.now() - zacatek);
   vypisPrehled();
-};
+}
 
 /* ============================================================= rozhodnutí */
 
@@ -966,6 +1002,9 @@ function textKroku2() {
     return [...m].map(([co, kde]) => `- ${co} (${kde.size}×): ${[...kde].join(", ")}`);
   };
   r.push("# Krok 2 — výsledek načtení dávky", el("s2").textContent, el("sPrehled").textContent);
+  if (S.slozky.length > 1) r.push(...S.slozky.map((x, i) =>
+    `- složka ${i + 1}${x.jmeno ? ` „${x.jmeno}“` : ""}: ${x.souboru} souborů`));
+  if (S.dvakrat.size) r.push(`Přišlo dvakrát: ${[...S.dvakrat].join(", ")}`);
   if (!el("zdrojSpatne").hidden) r.push(`POZOR: ${el("zdrojSpatne").textContent}`);
   cast("Co opravíme při transformaci", (S.nalezyMy || []).map(x => `- ${x.kde} ${x.co}`));
   cast(`Co může opravit jen původce (${(S.nalezyPuvodce || []).length})`,
@@ -1279,8 +1318,9 @@ function dopadFormy(x) {
 
 function vypisPrehled() {
   const box = el("prehled");
-  if (!S.spisy.size) {
+  if (!S.spisy.size && !S.dokumenty.size) {
     box.hidden = true;
+    if (!P.soubory.size) stav("sPrehled", "");
     if (P.soubory.size) stav("sPrehled",
       "přehled je načtený — vyberte ještě složku s dávkou", "");
     return;
@@ -2194,7 +2234,7 @@ function zastupnaAdresa(a) {
   if (h("PopisneCislo") || h("OrientacniCislo") || h("EvidencniCislo")) return false;
   if (h("Ulice")) return false;
   const obec = h("Obec"), psc = h("Psc").replace(/\s/g, "");
-  return !obec || /^neuveden/i.test(obec) || /^(99999|00000)$/.test(psc);
+  return !obec || /^[^\p{L}]*neu(veden|rčen)/iu.test(obec) || /^(99999|00000)$/.test(psc);
 }
 
 /** Poštovní adresa. TypAdresy je výčet, ve kterém sídlo právnické osoby je

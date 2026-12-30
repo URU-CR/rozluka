@@ -34,6 +34,8 @@ neodpovídá, a výsledek rovnou zkontroluje.
    Nahradit je lze novým exportem, až se změní.
 2. **Zdrojová dávka** — vybere se složka s exportem. Čte se jen struktura,
    obsah příloh se přeskakuje, takže i gigabajtová dávka je hotová rychle.
+   Dávku rozdělenou do víc složek načte verze pro Ginis postupně tlačítkem
+   „Přidat další složku“ a zpracuje ji jako celek.
    Verze pro Ginis pozná úřad podle předpony identifikátorů (`MDCR` je MD,
    `MIPO` je MPO) a podle něj píše `ZdrojID` `MIG_MD`, nebo `MIG_MPO`.
    Smíšenou nebo nerozpoznanou dávku odmítne.
