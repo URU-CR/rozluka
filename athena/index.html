@@ -1104,6 +1104,12 @@ function upozorneniDavky() {
 
 /** Důvody, proč dávku zatím nepředat. Vynechání dokumentů mimo spisy přestane
     vadit, když ho člověk v kroku 2 potvrdí. */
+/** Spisy, které jsou prázdné už u původce. Když v dávce zbývají dokumenty bez
+    spisu, může jít o nenapojené dokumenty, a to je pořád nález. */
+function prazdneOdPuvodce() {
+  return upozorneniDavky().mimo.length ? []
+    : prevadeneSpisy().filter(s => !detiSpisu(s).length);
+}
 function duvodyUpozorneni() {
   const u = upozorneniDavky(), r = [];
   if (u.mimo.length && !S.mimoPotvrzeno)
@@ -1113,6 +1119,10 @@ function duvodyUpozorneni() {
       + `dokumentů: ${u.opakovanych}) — čeká se na odpověď ICZ, zda to vadí`);
   const adres = [...neuplneAdresy().values()].filter(x => !doplnenoCislo(x.a)).length;
   if (adres) r.push(`adresy bez čísla popisného (${adres}×) — doplňte je v kroku 3 a dávku zapište znovu`);
+  const prazdne = prazdneOdPuvodce();
+  if (prazdne.length) r.push(`spisy bez dokumentů (${prazdne.length}×: `
+    + `${prazdne.map(s => s.znacka || s.id).join(", ")}) — prázdné jsou už v dávce od původce, `
+    + "ověřte u ICZ, zda je eSpis přijme");
   if (u.bezCj.length)
     r.push(`dokumenty bez čísla jednacího (${u.bezCj.length}×) — čeká se na odpověď ICZ, co doplnit`);
   return r;
@@ -3184,7 +3194,8 @@ async function zkontrolujVystup(dir) {
     // Spis bez dokumentů skoro vždy znamená, že se dokumenty nenapojily —
     // typicky proto, že původce změnil tvar značky nebo čísla jednacího.
     // Dávka by vypadala hotová a přitom by v ní nebylo nic.
-    if (!doc.getElementsByTagNameNS(NS, "DokumentPostoupeni").length)
+    if (!doc.getElementsByTagNameNS(NS, "DokumentPostoupeni").length
+      && !(spisy.length === 1 && prazdneOdPuvodce().some(s => s.znacka === txt(spisy[0], "SpisovaZnacka"))))
       nalezy.push(`${f.name}: spis neobsahuje žádný dokument — zkontrolujte, `
         + "jestli se dokumenty napojily na spis");
     for (const d of dok) {
