@@ -2120,7 +2120,29 @@ function datumVyrizeni(d) {
   return { datum: oSekunduPozdeji(vytvoreno), odvozene: false, zdroj: "" };
 }
 
+/** Chyba při zápisu se musí ukázat. Bez toho zůstane stát „zapisuji 1 z 96“
+    a vypadá to jako zamrznutí. Nejčastější příčina: složka s exportem byla po
+    načtení přesunutá nebo přejmenovaná a prohlížeč ji na starém místě nenajde. */
+function hlaskaZapisu(e) {
+  const zdroj = e && /^(NotFoundError|NotReadableError)$/.test(e.name);
+  const misto = e && e.name === "QuotaExceededError";
+  return (zdroj ? "zápis se zastavil: soubory původního exportu nejdou přečíst. Pokud jste složku "
+      + "s exportem po načtení přesunuli nebo přejmenovali, obnovte stránku a v kroku 2 ji vyberte znovu. "
+      + "Rozhodnutí z kroku 3 zůstanou."
+    : misto ? "zápis se zastavil: na disku není dost místa."
+    : `zápis se zastavil na chybě: ${e && e.message || e}`)
+    + " Výstup je neúplný, složku před dalším zápisem vyprázdněte.";
+}
 el("tlZapis").onclick = async () => {
+  el("tlZapis").disabled = true;
+  try { await zapisDavku(); }
+  catch (e) {
+    console.error(e);
+    if (S.otevreny) { try { await S.otevreny.zrus(); } catch { /* už zavřený */ } }
+    stav("s4", hlaskaZapisu(e), "chyba"); el("bar4").hidden = true;
+  } finally { S.otevreny = null; el("tlZapis").disabled = false; }
+};
+async function zapisDavku() {
   let dir = null;
   if (window.showDirectoryPicker) {
     try {
@@ -2147,8 +2169,9 @@ el("tlZapis").onclick = async () => {
     await new Promise(r => setTimeout(r));
     const jmeno = s.znacka.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") + ".xml";
     const zapis = await otevriZapis(dir, jmeno);
+    S.otevreny = zapis;
     await zapisSpis(s, zapis, poradiDeniku);
-    await zapis.zavri();
+    await zapis.zavri(); S.otevreny = null;
   }
   const vynechane = upozorneniDavky().mimo;
   for (const d of vynechane) zapisProt("", d.cj || d.id, "celý dokument",
@@ -2176,14 +2199,14 @@ el("tlZapis").onclick = async () => {
   el("k5").hidden = false;
   doDeniku("zapsano", performance.now() - zacatek, protokol);
   await zkontrolujVystup(dir);
-};
+}
 
 /** Zápis buď přímo do složky (Chrome), nebo do paměti a pak stažení. */
 async function otevriZapis(dir, jmeno) {
   if (dir) {
     const h = await dir.getFileHandle(jmeno, { create: true });
     const w = await h.createWritable();
-    return { pis: t => w.write(t), zavri: () => w.close(), jmeno };
+    return { pis: t => w.write(t), zavri: () => w.close(), zrus: () => w.abort(), jmeno };
   }
   // Bez přístupu do složky se soubor drží jako blob a stahuje až na klik.
   // Spustit pět stahování hned za sebou Chrome neunese a část zahodí.
@@ -2193,6 +2216,7 @@ async function otevriZapis(dir, jmeno) {
     zavri: async () => {
       S.hotoveSoubory.push({ jmeno, blob: new Blob(kusy, { type: "application/xml" }) });
     },
+    zrus: async () => {},
     jmeno,
   };
 }
